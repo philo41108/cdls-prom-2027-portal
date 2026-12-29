@@ -9,7 +9,7 @@ const app = $('#app');
 let supabase, session, profile, student, activeTab='overview', currentStudentDetail=null, impersonation=null, permissionCache={}, studentMaintenanceEnabled=false, paymentIntent=null;
 let routeParams=new URLSearchParams(),pendingRecoveryTokenHash=null;
 const paymentProofById=new Map();
-const ROUTE_TABS=new Set(['overview','payments','students','proofs','finance','accounts','settings','audit']);
+const ROUTE_TABS=new Set(['overview','payments','students','proofs','finance','password_resets','accounts','settings','audit']);
 function canAccessTab(tab){
  if(!ROUTE_TABS.has(tab)||!profile)return false;
  if(tab==='overview')return true;
@@ -18,6 +18,7 @@ function canAccessTab(tab){
  if(tab==='students')return profile.role==='super_admin'||permissionCache.view_students===true;
  if(tab==='proofs')return profile.role==='super_admin'||permissionCache.view_proofs===true;
  if(tab==='finance')return profile.role==='super_admin'||['record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','view_financial_records'].some(k=>permissionCache[k]);
+ if(tab==='password_resets')return profile.role==='super_admin'||permissionCache.view_students===true;
  return ['accounts','settings','audit'].includes(tab)&&profile.role==='super_admin';
 }
 function readRecoveryTokenHash(){
@@ -114,7 +115,7 @@ function renderNav(){
  const items=[['overview','overview','Overview']];
  if(profile.role==='student')items.push(['payments','payments','Payments']);
  if(profile.role!=='student'){
-  if(profile.role==='super_admin'||permissionCache.view_students)items.push(['students','students','Students']);
+  if(profile.role==='super_admin'||permissionCache.view_students)items.push(['students','students','Students'],['password_resets','audit','Password reset requests']);
   if(profile.role==='super_admin'||permissionCache.view_proofs)items.push(['proofs','proofs','Payment proofs']);
   if(profile.role==='super_admin'||['record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','view_financial_records'].some(k=>permissionCache[k]))items.push(['finance','finance','Finance']);
  }
@@ -126,6 +127,13 @@ function renderNav(){
 function loginScreen(message=''){
   app.innerHTML=`<div class="login-wrap"><div class="login-card"><div class="brand login-brand"><div class="brand-mark">P</div><div><b>CDLS PROM</b><small>CLASS OF 2027</small></div></div><div class="login-copy"><span class="eyebrow">PAYMENT PORTAL</span><h1>Your prom.<br><em>Your account.</em></h1><p>Sign in to view your payment status, instalments and account activity.</p></div><form id="login-form"><label>Email address</label><input id="email" type="email" autocomplete="username" placeholder="you@example.com" required><label>Password</label><input id="password" type="password" autocomplete="current-password" placeholder="Enter your password" required><div class="form-error">${esc(message)}</div><button class="primary wide" type="submit">Sign in ${uiIcon('arrow-right')}</button></form><div class="login-foot">Need access? Contact the Prom committee administrator.</div></div><div class="login-aside"><div class="orb orb-one"></div><div class="orb orb-two"></div><div class="aside-copy"><span>ONE CLASS. ONE NIGHT.</span><h2>Make it<br>count.</h2><p>All your Prom 2027 payments, in one place.</p></div><div class="aside-bottom">COLLEGE DE LA SALLE · 2027</div></div></div>`;
   $('#login-form').onsubmit=async e=>{e.preventDefault();const btn=e.submitter;btn.disabled=true;btn.textContent='Signing in…';const {error}=await supabase.auth.signInWithPassword({email:$('#email').value.trim(),password:$('#password').value});if(error){loginScreen(error.message);return;}await loadUser();};
+  $('#open-password-reset-request').onclick=()=>studentPasswordResetRequestScreen();
+}
+function studentPasswordResetRequestScreen(message='',state='form'){
+ const body=state==='form'?`<form id="student-password-reset-request-form"><label>Student number</label><input id="reset-request-student-number" maxlength="64" autocomplete="off" required placeholder="Enter your student number"><label>Your name</label><input id="reset-request-typed-name" maxlength="160" autocomplete="name" required placeholder="Enter the name you use at school"><div class="form-error">${esc(message)}</div><button class="primary wide" type="submit">Send request ${uiIcon('arrow-right')}</button></form>`:`<div class="notice">${esc(message)}</div><button class="primary wide" id="reset-request-back">Back to sign in</button>`;
+ app.innerHTML=`<div class="login-wrap"><div class="login-card"><div class="brand login-brand"><div class="brand-mark">P</div><div><b>CDLS PROM</b><small>CLASS OF 2027</small></div></div><div class="login-copy"><span class="eyebrow">ACCOUNT ACCESS</span><h1>Can't get<br><em>into your account?</em></h1><p>Send the Prom committee a reset request. Your student number and typed name are unverified claims; the committee will check them before approving anything.</p></div>${body}<div class="login-foot">No password is reset and no link is created or emailed unless the committee approves your request.</div></div><div class="login-aside"><div class="aside-copy"><span>CDLS PROM 2027</span><h2>Secure<br>your account.</h2><p>The committee will review your request.</p></div><div class="aside-bottom">COLLEGE DE LA SALLE · 2027</div></div></div>`;
+ if(state!=='form'){$('#reset-request-back').onclick=()=>loginScreen();return;}
+ $('#student-password-reset-request-form').onsubmit=async e=>{e.preventDefault();const button=e.submitter;button.disabled=true;button.textContent='Sending…';const {data,error}=await supabase.rpc('submit_student_password_reset_request',{p_student_number:$('#reset-request-student-number').value,p_typed_name:$('#reset-request-typed-name').value});if(error){studentPasswordResetRequestScreen(error.message);return;}if(data?.already_pending){studentPasswordResetRequestScreen('A request for this student number is already with the committee. Please wait for them to review it.','complete');return;}studentPasswordResetRequestScreen('Your request has been sent to the committee. Nothing has been reset and no link has been created or emailed.','complete');};
 }
 function recoveryLinkScreen(message=''){
  app.innerHTML='<div class="login-wrap"><div class="login-card"><div class="brand login-brand"><div class="brand-mark">P</div><div><b>CDLS PROM</b><small>CLASS OF 2027</small></div></div><div class="login-copy"><span class="eyebrow">ACCOUNT SECURITY</span><h1>Reset your<br><em>password.</em></h1><p>Your administrator prepared a one-time reset link. Continue to verify it, then choose your own new password.</p></div><div class="form-error">'+esc(message)+'</div><button class="primary wide" id="continue-reset">Continue '+uiIcon('arrow-right')+'</button><div class="login-foot">The link expires automatically and can only be redeemed once.</div></div><div class="login-aside"><div class="aside-copy"><span>CDLS PROM 2027</span><h2>Secure<br>your account.</h2><p>Choose a password only you know.</p></div><div class="aside-bottom">COLLEGE DE LA SALLE · 2027</div></div></div>';
@@ -193,6 +201,7 @@ async function loadTab(){
     else if(activeTab==='students') await studentsPage();
     else if(activeTab==='proofs') await proofsPage();
     else if(activeTab==='finance') await financePage();
+    else if(activeTab==='password_resets') await passwordResetRequestsPage();
     else if(activeTab==='accounts') await accountsPage();
     else if(activeTab==='settings') await settingsPage();
     else if(activeTab==='audit') await auditPage();
@@ -585,6 +594,43 @@ async function settingsPage(){
   $('.content').querySelectorAll('[data-perm]').forEach(input=>input.onchange=async()=>{input.disabled=true;const {error}=await supabase.rpc('set_committee_role_permission',{p_permission_key:input.dataset.perm,p_enabled:input.checked});if(error){input.checked=!input.checked;toast(error.message,'error');}else toast(`${titleCase(input.dataset.perm)} ${input.checked?'enabled':'disabled'} for committee.`);input.disabled=false;});
  $('#override-form')?.addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;const args={p_user_id:$('#override-user').value,p_permission_key:$('#override-permission').value,p_enabled:$('#override-enabled').value==='true',p_reason:$('#override-reason').value.trim()};const {error}=await supabase.rpc('set_committee_user_permission',args);if(error){toast(error.message,'error');b.disabled=false;return;}toast('Individual permission override saved.');await settingsPage();});
  $('.content').querySelectorAll('[data-clear-override]').forEach(b=>b.onclick=async()=>{const [userId,permissionKey]=b.dataset.clearOverride.split('|');const v=await showPortalDialog({title:'Clear permission override',description:`Clear the individual override for ${titleCase(permissionKey)}.`,fields:[{name:'reason',label:'Reason for clearing this override'}],submitLabel:'Clear override',danger:true});if(!v)return;const {error}=await supabase.rpc('clear_committee_user_permission_override',{p_user_id:userId,p_permission_key:permissionKey,p_reason:v.reason.trim()});if(error){toast(error.message,'error');return;}toast('Individual override cleared.');await settingsPage();});
+}
+async function passwordResetRequestsPage(){
+ const [pendingResult,retryResult]=await Promise.all([
+  supabase.from('student_password_reset_requests').select('id,student_number,typed_name,requested_at').eq('status','pending').order('requested_at',{ascending:true}),
+  supabase.from('student_password_reset_requests').select('id,student_number,typed_name,requested_at').eq('status','approved').is('reset_link_generated_at',null).order('requested_at',{ascending:true})
+ ]);
+ if(pendingResult.error)throw pendingResult.error;if(retryResult.error)throw retryResult.error;
+ const pending=pendingResult.data||[],retry=retryResult.data||[];
+ const row=r=>`<tr><td><b>${esc(r.student_number)}</b></td><td>${esc(r.typed_name)}</td><td>${new Date(r.requested_at).toLocaleString()}</td><td><div class="detail-actions"><button class="small-button" data-approve-reset="${r.id}">Approve & generate link</button><button class="small-button danger-button" data-reject-reset="${r.id}">Reject</button></div></td></tr>`;
+ const retryRow=r=>`<tr><td><b>${esc(r.student_number)}</b></td><td>${esc(r.typed_name)}</td><td>${new Date(r.requested_at).toLocaleString()}</td><td><span class="tag muted">Approved · link not generated</span><button class="small-button" data-generate-reset="${r.id}">Generate link</button></td></tr>`;
+ $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">ACCOUNT ACCESS</span><h2>Password reset requests</h2><p>These are unverified claims. Check the typed name and student number against committee records before approving.</p></div><span class="student-tag">${pending.length} pending</span></div><div class="panel"><div class="panel-head"><div><h3>Pending requests</h3><p>Student number, typed name and time submitted.</p></div></div><div class="table-wrap"><table><thead><tr><th>Student number</th><th>Typed name</th><th>Time pressed</th><th>Actions</th></tr></thead><tbody>${pending.map(row).join('')||'<tr><td colspan="4" class="empty-inline">No pending password reset requests.</td></tr>'}</tbody></table></div></div>${retry.length?`<div class="panel"><div class="panel-head"><div><h3>Approved · link generation incomplete</h3><p>Use this recovery action if link generation failed after approval.</p></div></div><div class="table-wrap"><table><thead><tr><th>Student number</th><th>Typed name</th><th>Time pressed</th><th>Action</th></tr></thead><tbody>${retry.map(retryRow).join('')}</tbody></table></div></div>`:''}`;
+ const generate=async requestId=>{
+  const request=[...pending,...retry].find(x=>x.id===requestId);if(!request)return;
+  const {data,error}=await supabase.functions.invoke('admin-reset-student-password',{body:{request_id:requestId}});
+  if(error||data?.error){let detail=data?.error||error?.message||'Could not generate the reset link.';try{const response=error?.context;if(response&&typeof response.clone==='function'){const body=await response.clone().json();detail=body?.error||body?.message||detail;}}catch{}toast(detail,'error');await passwordResetRequestsPage();return;}
+  await showPortalMessage({title:'Single-use reset link generated',content:`<p class="muted-text">The committee-approved link is shown once. It has not been emailed. Copy it now and share it privately with the student.</p><label>Student number</label><div class="credential-value">${esc(request.student_number)}</div><label>Typed name</label><div class="credential-value">${esc(request.typed_name)}</div><label>Reset link</label><div class="credential-value password-value">${esc(data.reset_url)}</div>`,copyText:data.reset_url,copyLabel:'Copy reset link'});
+  await passwordResetRequestsPage();
+ };
+ $('.content').querySelectorAll('[data-approve-reset]').forEach(button=>button.onclick=async()=>{
+  const request=pending.find(x=>x.id===button.dataset.approveReset);if(!request)return;
+  const confirmed=await showPortalDialog({title:'Approve and generate reset link',description:`Confirm that you checked the typed name and student number against committee records for ${request.student_number}. The submitted name is an unverified claim. Approval will create a single-use link shown once; nothing will be emailed.`,fields:[],submitLabel:'Approve request'});
+  if(confirmed===null)return;
+  button.disabled=true;
+  const {data,error}=await supabase.rpc('review_student_password_reset_request',{p_request_id:request.id,p_decision:'approve'});
+  if(error||!data?.success){toast(error?.message||'Could not approve this request.','error');await passwordResetRequestsPage();return;}
+  await generate(request.id);
+ });
+ $('.content').querySelectorAll('[data-reject-reset]').forEach(button=>button.onclick=async()=>{
+  const request=pending.find(x=>x.id===button.dataset.rejectReset);if(!request)return;
+  const confirmed=await showPortalDialog({title:'Reject password reset request',description:`Reject the unverified request for ${request.student_number}? The request will be cleared, and the rejection will remain in the audit log.`,fields:[],submitLabel:'Reject request',danger:true});
+  if(confirmed===null)return;
+  button.disabled=true;
+  const {error}=await supabase.rpc('review_student_password_reset_request',{p_request_id:request.id,p_decision:'reject'});
+  if(error){toast(error.message,'error');await passwordResetRequestsPage();return;}
+  toast('Request rejected and cleared.');await passwordResetRequestsPage();
+ });
+ $('.content').querySelectorAll('[data-generate-reset]').forEach(button=>button.onclick=async()=>{button.disabled=true;await generate(button.dataset.generateReset);});
 }
 async function auditPage(){const {data,error}=await supabase.from('audit_logs').select('id,action_key,entity_type,entity_id,reason,created_at,actor_user_id,impersonated_student_id,before_data,after_data,metadata').order('created_at',{ascending:false}).limit(100);if(error)throw error;const [students,profiles]=await Promise.all([supabase.from('students').select('id,student_number,profile_id'),supabase.from('profiles').select('id,full_name,email')]);if(students.error)throw students.error;if(profiles.error)throw profiles.error;const profileById=Object.fromEntries((profiles.data||[]).map(p=>[p.id,p]));const studentById=Object.fromEntries((students.data||[]).map(st=>[st.id,{...st,...profileById[st.profile_id]}]));const entityLabel=x=>{const id=x.entity_id||'';if(x.entity_type==='student'){const st=studentById[id];return st?`${st.full_name||'Student'} · #${st.student_number||'—'}`:`Deleted student · ${x.after_data?.full_name||x.before_data?.full_name||'Unknown student'}`;}if(x.entity_type==='profile'){const p=profileById[id];return p?.full_name||x.after_data?.full_name||x.before_data?.full_name||'Deleted account';}return id&&/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id)?`${titleCase(x.entity_type)} record`:id||'—';};$('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">SECURITY & ACCOUNTABILITY</span><h2>Audit log</h2><p>Recent administrative and financial actions.</p></div></div><div class="panel"><div class="table-wrap"><table><thead><tr><th>Time</th><th>Action</th><th>Entity</th><th>Reason</th><th>Impersonation</th></tr></thead><tbody>${(data||[]).map(x=>`<tr><td>${new Date(x.created_at).toLocaleString()}</td><td><b>${esc(titleCase(x.action_key))}</b></td><td>${esc(entityLabel(x))}</td><td>${esc(x.reason||'—')}</td><td>${x.impersonated_student_id?'Student session':''}${x.action_key==='student_permanently_deleted'&&x.metadata?.external_cleanup?.status==='pending'?`<div><small>External cleanup pending</small><button class="small-button" data-retry-deletion="${x.id}">Retry cleanup</button></div>`:''}</td></tr>`).join('')}</tbody></table></div></div>`;
  $('.content').querySelectorAll('[data-retry-deletion]').forEach(b=>b.addEventListener('click',async()=>{b.disabled=true;const {data,error}=await supabase.functions.invoke('admin-delete-student',{body:{audit_id:Number(b.dataset.retryDeletion)}});if(error||data?.status==='pending'){toast(data?.error||error?.message||'External cleanup remains pending.','error');b.disabled=false;return;}toast('External cleanup completed.');await auditPage();}));}
