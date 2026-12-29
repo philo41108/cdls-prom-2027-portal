@@ -466,9 +466,54 @@ async function accountsPage(){
   toast('Login and profile deleted. Financial history and audit record retained.');
   await accountsPage();
  });
- $('#create-account-form').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;b.textContent='Creating account…';const role=roleSelect.value;const payload={full_name:$('#account-name').value.trim(),email:$('#account-email').value.trim(),role,student_number:role==='student'?$('#account-student-number').value.trim():undefined,package_fee_minor:role==='student'?Math.round(Number($('#account-package').value)*100):undefined};const {data,error}=await supabase.functions.invoke('admin-create-account',{body:payload});if(error||data?.error){let detail=data?.error||error?.message||'Account creation failed.';let stage='';try{const response=error?.context;if(response&&typeof response.clone==='function'){const body=await response.clone().json();detail=body?.error||body?.message||detail;stage=body?.stage||'';if(body?.detail)detail+=' ('+body.detail+')';}else if(error?.context&&typeof error.context.json==='function'){const body=await error.context.json();detail=body?.error||body?.message||detail;stage=body?.stage||'';if(body?.detail)detail+=' ('+body.detail+')';}}catch{}toast(stage?detail+' [Stage: '+stage+']':detail,'error');b.disabled=false;b.textContent='Create account';return;}const modal=$('#credential-modal');modal.innerHTML=`<div class="modal-backdrop"><div class="modal"><div class="panel-head"><div><span class="eyebrow">ACCOUNT CREATED</span><h3>Temporary login credentials</h3></div></div><div class="notice">Share this password securely with the account holder. It is shown only once. They must change it immediately after signing in.</div><label>Email</label><div class="credential-value">${esc(data.email)}</div><label>Temporary password</label><div class="credential-value password-value">${esc(data.temporary_password)}</div><div class="modal-actions"><button class="small-button" id="copy-credentials">Copy credentials</button><button class="primary" id="close-credentials">Done</button></div></div></div>`;$('#copy-credentials').onclick=async()=>{await navigator.clipboard.writeText(`Email: ${data.email}\nTemporary password: ${data.temporary_password}`);toast('Credentials copied.');};$('#close-credentials').onclick=async()=>{modal.innerHTML='';await accountsPage();};
-
+ 
+ $('#create-account-form').onsubmit=async e=>{
+  e.preventDefault();
+  const b=e.submitter,originalLabel=b.textContent;
+  b.disabled=true;b.textContent='Creating account…';
+  const role=roleSelect.value;
+  const payload={full_name:$('#account-name').value.trim(),email:$('#account-email').value.trim(),role,student_number:role==='student'?$('#account-student-number').value.trim():undefined,package_fee_minor:role==='student'?Math.round(Number($('#account-package').value)*100):undefined};
+  let timeoutId;
+  try{
+   const result=await Promise.race([
+    supabase.functions.invoke('admin-create-account',{body:payload}),
+    new Promise((_,reject)=>{timeoutId=setTimeout(()=>reject(new Error('The account request timed out while waiting for a response.')),30000);})
+   ]);
+   const {data,error}=result;
+   if(error||data?.error){
+    let detail=data?.error||error?.message||'Account creation failed.',stage='';
+    try{
+     const response=error?.context;
+     const body=response&&typeof response.clone==='function'?await response.clone().json():response&&typeof response.json==='function'?await response.json():null;
+     detail=body?.error||body?.message||detail;stage=body?.stage||'';
+     if(body?.detail)detail+=' ('+body.detail+')';
+    }catch{}
+    toast(stage?detail+' [Stage: '+stage+']':detail,'error');
+    return;
+   }
+   if(!data?.success||!data?.temporary_password){
+    toast('The server may have created this account, but did not return its credentials. The account list is being refreshed. Do not retry until you confirm whether the account exists.','error');
+    await accountsPage();
+    return;
+   }
+   const modal=$('#credential-modal');
+   modal.innerHTML='<div class="modal-backdrop"><div class="modal"><div class="panel-head"><div><span class="eyebrow">ACCOUNT CREATED</span><h3>Temporary login credentials</h3></div></div><div class="notice">Share this password securely with the account holder. It is shown only once. They must change it immediately after signing in.</div><label>Email</label><div class="credential-value">'+esc(data.email)+'</div><label>Temporary password</label><div class="credential-value password-value">'+esc(data.temporary_password)+'</div><div class="modal-actions"><button class="small-button" id="copy-credentials">Copy credentials</button><button class="primary" id="close-credentials">Done</button></div></div></div>';
+   $('#copy-credentials').onclick=async()=>{
+    try{await navigator.clipboard.writeText('Email: '+data.email+'\nTemporary password: '+data.temporary_password);toast('Credentials copied.');}
+    catch{toast('Clipboard access was unavailable.','error');}
+   };
+   $('#close-credentials').onclick=async()=>{modal.innerHTML='';await accountsPage();};
+  }catch(error){
+   console.error('admin-create-account request did not return a readable response',error);
+   toast('No readable response was received. Refreshing the account list. Do not retry until you confirm whether the account was created.','error');
+   try{await accountsPage();}
+   catch(refreshError){toast('Could not refresh the account list: '+(refreshError?.message||'Unknown error'),'error');}
+  }finally{
+   clearTimeout(timeoutId);
+   if(b.isConnected){b.disabled=false;b.textContent=originalLabel;}
+  }
  };
+
 
 
 }
