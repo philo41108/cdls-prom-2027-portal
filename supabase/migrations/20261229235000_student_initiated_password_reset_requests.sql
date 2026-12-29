@@ -14,7 +14,7 @@ create table public.student_password_reset_requests (
   requested_at timestamptz not null default clock_timestamp(),
   status text not null default 'pending'
     check (status in ('pending','approved')),
-  reviewed_by uuid references public.profiles(id) on delete set null,
+  reviewed_by uuid,
   reviewed_at timestamptz,
   resolved_student_id uuid,
   reset_link_generated_at timestamptz,
@@ -46,8 +46,7 @@ create policy student_password_reset_requests_committee_read
   to authenticated
   using (public.has_permission('view_students'));
 
-revoke all on table public.student_password_reset_requests from public, anon;
-revoke insert, update, delete on table public.student_password_reset_requests from authenticated;
+revoke all on table public.student_password_reset_requests from public, anon, authenticated;
 grant select on table public.student_password_reset_requests to authenticated;
 
 create or replace function public.submit_student_password_reset_request(
@@ -101,7 +100,7 @@ declare
   v_match_count integer;
   v_student_id uuid;
 begin
-  if p_request_id is null or p_decision not in ('approve','reject') then
+  if p_request_id is null or p_decision is null or p_decision not in ('approve','reject') then
     raise exception 'A request and a valid decision are required';
   end if;
 
