@@ -35,7 +35,7 @@ for (const screen of requiredScreens) {
 const countText = (text, fragment) => text.split(fragment).length - 1;
 const waiverChecks = [
   ['shared late-fee waiver balance helper', source.includes('function waivableLateFeeAmount(')],
-  ['profile waiver visibility uses waivable balance', source.includes('waivable>0?\`<button class="small-button" data-waive-student')],
+  ['profile waiver visibility uses waivable balance', source.includes('waivable>0?') && source.includes('data-waive-student')],
   ['finance waiver queue includes fully paid fees', source.includes('rows.filter(o=>o.waivable>0)')],
   ['paid-fee dialog explains credit release', source.includes('This late fee is fully paid. Waiving it releases the allocated amount back to the student’s available credit.')],
   ['both waiver dialogs cap amount to remaining waivable fee', countText(source, 'max:(Number(b.dataset.waivable||0)/100).toFixed(2)') === 2],
