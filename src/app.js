@@ -42,7 +42,7 @@ function navigateRoute(tab,updates={},options={}){
  activeTab=tab;routeParams=params;paymentIntent=tab==='payments'?params.get('obligation'):null;
  const changed=writeRoute(options);if(!changed)loadTab();
 }
-function setRouteParam(key,value){if(value===null||value===undefined||value==='')routeParams.delete(key);else routeParams.set(key,String(value));writeRoute({replace:true});}
+function setRouteParam(key,value,{replace=true}={}){if(value===null||value===undefined||value==='')routeParams.delete(key);else routeParams.set(key,String(value));writeRoute({replace});}
 function restoreRoute(){
  readRoute();
  if(!canAccessTab(activeTab)){activeTab='overview';routeParams=new URLSearchParams();paymentIntent=null;writeRoute({replace:true});}
@@ -381,7 +381,7 @@ async function proofsPage(){
  const proofFilter=$('#proof-filter');proofFilter.value=['all','pending','approved','rejected'].includes(routeParams.get('status'))?routeParams.get('status'):'all';
  const applyProofFilter=value=>$('#proof-rows').querySelectorAll('tr').forEach(tr=>tr.hidden=value!=='all'&&tr.dataset.status!==value);
  applyProofFilter(proofFilter.value);
- proofFilter.onchange=e=>{applyProofFilter(e.target.value);setRouteParam('status',e.target.value==='all'?null:e.target.value);};
+ proofFilter.onchange=e=>{applyProofFilter(e.target.value);setRouteParam('status',e.target.value==='all'?null:e.target.value,{replace:false});};
  $('#proof-rows').querySelectorAll('[data-review]').forEach(b=>b.onclick=()=>reviewProof(proofs.find(p=>p.id===b.dataset.review)));
 }
 async function reviewProof(p){
