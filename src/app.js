@@ -235,7 +235,8 @@ async function studentData(id){
   const outstanding=obligationBalances(obligations,alloc,ledger);
   const paid=(p.data||[]).filter(x=>['confirmed','reversal'].includes(x.status)).reduce((s,x)=>s+Number(x.amount_minor||0),0);
   const allocated=alloc.reduce((s,x)=>s+Number(x.amount_minor||0),0);
-  const credit=Math.max(0,paid-allocated);
+  const refunded=(ledger||[]).filter(e=>e.type==='payment_refund').reduce((sum,e)=>sum+Math.abs(Number(e.amount_minor||0)),0);
+  const credit=Math.max(0,paid-allocated-refunded);
   const due=outstanding.reduce((s,x)=>s+x.remaining,0);
   return {obligations:outstanding,payments:p.data||[],proofs:proofs.data||[],paid,credit,due,allocated,owed:outstanding.reduce((s,x)=>s+x.net_obligation_minor,0)};
 }
@@ -373,9 +374,12 @@ async function studentsPage(){
 async function studentDetail(id,rows){
  const s=rows.find(x=>x.student_id===id);currentStudentDetail=s;const detail=$('#student-detail');
  detail.innerHTML='<div class="loading-line">Loading complete student profile…</div>';
- const {data,error}=await supabase.rpc('admin_get_student_dossier',{p_student_id:id});
- if(error){detail.innerHTML=`<div class="empty-state">${esc(error.message)}</div>`;return;}
- const st=data.student, payments=data.payments||[], obligations=data.obligations||[], proofs=data.proofs||[];
+ const [{data,error},{data:refundRows,error:refundError}]=await Promise.all([
+  supabase.rpc('admin_get_student_dossier',{p_student_id:id}),
+  supabase.rpc('admin_student_refunds',{p_student_id:id})
+ ]);
+ if(error||refundError){detail.innerHTML=`<div class="empty-state">${esc(error?.message||refundError?.message)}</div>`;return;}
+ const st=data.student, payments=data.payments||[], obligations=data.obligations||[], proofs=data.proofs||[], refunds=refundRows||[];
  const paid=payments.filter(p=>p.status==='confirmed'||p.status==='reversal').reduce((a,p)=>a+Number(p.amount_minor),0);
  const due=obligations.reduce((a,x)=>a+Number(x.outstanding_minor||0),0);const allocatedToObligations=obligations.reduce((sum,x)=>sum+(x.allocations||[]).reduce((n,a)=>n+Number(a.amount_minor||0),0),0);const totalOwed=due+allocatedToObligations;const credit=Number(data.available_credit_minor||0);
  const next=obligations.filter(x=>Number(x.outstanding_minor)>0).map(x=>x.obligation).sort((a,b)=>a.due_at.localeCompare(b.due_at))[0];
@@ -390,10 +394,24 @@ async function studentDetail(id,rows){
  ${permissionCache.record_payments?`<h4>Extra charge for this student</h4>`:'' }
  <div class="student-finance-actions">
  ${permissionCache.record_payments?`<form id="extra-charge-form" class="inline-form"><div><label>Description</label><input id="extra-charge-description" required placeholder="e.g. Replacement uniform"></div><div><label>Amount (EGP)</label><input id="extra-charge-amount" type="number" min="0.01" step="0.01" required></div><div><label>Due date</label><input id="extra-charge-due" type="date" value="${new Date().toISOString().slice(0,10)}" required></div><div><label>Reason (audit)</label><input id="extra-charge-reason" required placeholder="Why this charge is being added"></div><button class="primary" type="submit">Add obligation</button></form>`:'' }
+ ${((profile?.role==='super_admin'||permissionCache.refund_student_credit)&&credit>0)?'<button class="primary" id="refund-student-credit">Refund from credit</button>':''}
  ${(profile?.role==='super_admin'||permissionCache.delete_students)?'<div class="detail-actions"><button class="small-button danger-button" id="delete-student-permanently">Delete permanently</button></div>':''}
  </div>
+ <h4>Refund history</h4>${refunds.length?`<div class="table-wrap"><table><thead><tr><th>Amount</th><th>Reason</th><th>Recorded by</th><th>When</th></tr></thead><tbody>${refunds.map(r=>`<tr><td>${money(r.amount_minor)}</td><td>${esc(r.reason||'—')}</td><td>${esc(r.recorded_by_name||'Unknown user')}</td><td>${new Date(r.created_at).toLocaleString('en-GB')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">No refunds recorded.</div>'}
  </div>`;
  bindPaymentProofButtons(detail);
+ $('#refund-student-credit')?.addEventListener('click',async()=>{
+  const available=Number(data.available_credit_minor||0);
+  const choice=await showPortalDialog({title:'Refund from student credit',description:`Available credit: ${money(available)}. The refund cannot exceed this balance.`,fields:[{name:'amount',label:'Refund amount (EGP)',type:'number',min:'0.01',max:(available/100).toFixed(2),step:'0.01'},{name:'reason',label:'Reason for refund',required:true}],submitLabel:'Record refund',danger:true});
+  if(!choice)return;
+  const amount=Math.round(Number(choice.amount)*100),reason=String(choice.reason||'').trim();
+  if(!Number.isSafeInteger(amount)||amount<=0||amount>available||!reason){toast('Enter a valid amount within available credit and provide a reason.','error');return;}
+  const button=$('#refund-student-credit');if(button){button.disabled=true;button.textContent='Recording…';}
+  const {data:result,error:refundError}=await supabase.rpc('record_payment_refund',{p_student_id:id,p_amount_minor:amount,p_reason:reason});
+  if(refundError){toast(refundError.message,'error');if(button){button.disabled=false;button.textContent='Refund from credit';}return;}
+  await studentDetail(id,rows);
+  await showPortalMessage({title:'Refund recorded',content:`<p>${money(result.amount_minor)} refunded from ${esc(st.full_name||st.student_number||'the student')}’s credit.</p><div class="summary-line"><span>Credit before</span><b>${money(result.available_credit_before_minor)}</b></div><div class="summary-line"><span>Credit after</span><b>${money(result.available_credit_after_minor)}</b></div>`});
+ });
   $('#close-detail').onclick=()=>{currentStudentDetail=null;detail.innerHTML='';setRouteParam('student',null);};
  const openAsStudent=$('#open-as-student'); if(openAsStudent) openAsStudent.onclick=()=>startImpersonation(id);
  $('#toggle-student-active')?.addEventListener('click',async()=>{const active=!(st.is_active&&st.account_active);const choice=await showPortalDialog({title:active?'Reactivate student account':'Deactivate student account',description:active?`Reactivate ${st.full_name}? All existing records remain unchanged.`:`Deactivate ${st.full_name}? The account becomes inaccessible, but all financial, proof and audit records are retained.`,fields:[],submitLabel:active?'Reactivate':'Deactivate',danger:!active});if(choice===null)return;const {error}=await supabase.rpc('set_student_account_status',{p_student_id:id,p_is_active:active,p_reason:active?'Reactivated from student profile':'Deactivated from student profile'});if(error){toast(error.message,'error');return;}toast('Student account status updated.');await studentsPage();});
@@ -693,9 +711,11 @@ $('.content').querySelectorAll('[data-delete-round]').forEach(b=>b.onclick=async
     const d=await fetchExport();
     const XLSX=await import('https://esm.sh/xlsx@0.18.5');
     const students=d.students||[],summary=d.student_totals||[],obligationRows=d.obligation_financials||[];
-    const rounds=d.rounds||[],payments=d.payments||[],proofs=d.proofs||[],allocations=d.allocations||[];
+    const rounds=d.rounds||[],payments=d.payments||[],proofs=d.proofs||[],refunds=d.refunds||[],allocations=d.allocations||[];
+    const moneyTotals=Array.isArray(d.money_totals)?d.money_totals:[d.money_totals||{}];
     const studentById=Object.fromEntries(students.map(x=>[x.student_id,x]));
     const roundById=Object.fromEntries(rounds.map(x=>[x.id,x]));
+    const refundsByStudent=Object.fromEntries(students.map(st=>[st.student_id,refunds.filter(r=>r.student_id===st.student_id).reduce((sum,r)=>sum+Number(r.amount_minor||0),0)]));
     const obligationById=new Map(obligationRows.map(x=>[x.obligation.id,x]));
     const studentRows=summary.map(x=>({
      Student:x.name||studentById[x.student_id]?.name||'Student',
@@ -703,6 +723,7 @@ $('.content').querySelectorAll('[data-delete-round]').forEach(b=>b.onclick=async
      'Package fee (EGP)':Number(x.package_fee_minor||0)/100,
      'Total obligations (EGP)':Number(x.total_obligations_minor||0)/100,
      'Net paid (EGP)':Number(x.net_paid_minor||0)/100,
+     'Net collected (EGP)':Number(x.net_collected_minor??(Number(x.net_paid_minor||0)-Number(refundsByStudent[x.student_id]||0)))/100,
      'Outstanding (EGP)':Number(x.outstanding_minor||0)/100,
      'Available credit (EGP)':Number(x.available_credit_minor||0)/100
     }));
@@ -725,9 +746,11 @@ $('.content').querySelectorAll('[data-delete-round]').forEach(b=>b.onclick=async
      return {Date:p.payment_date,Student:studentById[p.student_id]?.name||studentById[p.student_id]?.student_number||p.student_id,'Amount (EGP)':Number(p.amount_minor||0)/100,Method:p.payment_method,Status:p.status,'Allocation targets':labels.join(', ')||'Unallocated','Recorded by':d.recorder_names?.[p.recorded_by]||'Unknown user'};
     });
     const proofRows=proofs.map(p=>({Student:studentById[p.student_id]?.name||p.student_id,'Submitted at':p.submitted_at,'Claimed amount (EGP)':Number(p.claimed_amount_minor||0)/100,Status:p.status,'Review note':p.reviewer_note||'','Proof access':'Open proofs from the Payment Portal.'}));
+    const refundRows=refunds.map(r=>({Student:studentById[r.student_id]?.name||studentById[r.student_id]?.student_number||r.student_id,'Amount (EGP)':Number(r.amount_minor||0)/100,Reason:r.reason||'','Recorded by':r.recorded_by_name||d.recorder_names?.[r.recorded_by]||'Unknown user','Refunded at':r.created_at}));
+    const moneyTotalsRows=moneyTotals.map(t=>({'Money in (EGP)':Number(t.money_in_minor||0)/100,'Money out (EGP)':Number(t.money_out_minor||0)/100,'Net collected (EGP)':Number(t.net_collected_minor||0)/100}));
     const wb=XLSX.utils.book_new();
     const addSheet=(rows,name)=>{const ws=XLSX.utils.json_to_sheet(rows);XLSX.utils.book_append_sheet(wb,ws,name);};
-    addSheet(studentRows,'Students');addSheet(obligationSheetRows,'Obligations');addSheet(paymentRows,'Payments');addSheet(proofRows,'Proofs');
+    addSheet(studentRows,'Students');addSheet(obligationSheetRows,'Obligations');addSheet(paymentRows,'Payments');addSheet(refundRows,'Refunds');addSheet(proofRows,'Proofs');addSheet(moneyTotalsRows,'Money totals');
     const bytes=XLSX.write(wb,{bookType:'xlsx',type:'array'});
     downloadBlob(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'cdls-prom-2027-finance.xlsx');
     toast('Reconciled finance workbook generated.');
@@ -738,12 +761,11 @@ $('.content').querySelectorAll('[data-delete-round]').forEach(b=>b.onclick=async
 }
 
 function permissionSummaryRow(p,roleMap,overrides,accountMap){
- const descriptions={reverse_payments:'Reverse a confirmed payment.',delete_deposit_rounds:'Delete a deposit round and return its allocations to student credit.',refund_student_credit:'Refund an exact amount from available credit. No refund action is currently implemented.',edit_extra_charge_amount:'Change the amount of an individual extra charge.',remove_student_obligations:'Remove an extra charge or another obligation.',waive_late_fees:'Waive all or part of a late fee.',edit_payment_schedule:'Edit deposit round details, including amount where allocation rules permit.',delete_students:'Permanently delete a student account and its attached records.',delete_committee_accounts:'Delete a committee login while retaining financial and audit history.',record_payments:'Record a confirmed payment.',approve_proofs:'Approve a submitted payment proof.',reject_proofs:'Reject a submitted payment proof.',view_students:'View the student directory and profiles.',view_financial_records:'View student financial records.',view_proofs:'View private payment proof files.',view_reports:'View financial reports.'};
+ const descriptions={reverse_payments:'Reverse a confirmed payment.',delete_deposit_rounds:'Delete a deposit round and return its allocations to student credit.',refund_student_credit:'Refund an exact amount from available student credit.',edit_extra_charge_amount:'Change the amount of an individual extra charge.',remove_student_obligations:'Remove an extra charge or another obligation.',waive_late_fees:'Waive all or part of a late fee.',edit_payment_schedule:'Edit deposit round details, including amount where allocation rules permit.',delete_students:'Permanently delete a student account and its attached records.',delete_committee_accounts:'Delete a committee login while retaining financial and audit history.',record_payments:'Record a confirmed payment.',approve_proofs:'Approve a submitted payment proof.',reject_proofs:'Reject a submitted payment proof.',view_students:'View the student directory and profiles.',view_financial_records:'View student financial records.',view_proofs:'View private payment proof files.',view_reports:'View financial reports.'};
  const enabled=roleMap[p.permission_key]===true;
  const rows=overrides.filter(o=>o.permission_key===p.permission_key);
- const unavailable=p.permission_key==='refund_student_credit';
- const overrideText=unavailable?'<span class="muted-text">Not yet available — refund action is not implemented.</span>':(rows.length?rows.map(o=>esc(accountMap[o.user_id]?.full_name||o.user_id)+': <b>'+(o.is_enabled?'Allowed':'Denied')+'</b>').join('<br>'):'<span class="muted-text">No override — uses default</span>');
- const defaultControl=unavailable?'<span class="tag muted">Not yet available</span>':'<span class="tag '+(enabled?'success':'muted')+'">'+(enabled?'Allowed':'Not allowed')+'</span><label class="switch"><input type="checkbox" data-perm="'+esc(p.permission_key)+'" '+(enabled?'checked':'')+'><span></span></label>';
+ const overrideText=rows.length?rows.map(o=>esc(accountMap[o.user_id]?.full_name||o.user_id)+': <b>'+(o.is_enabled?'Allowed':'Denied')+'</b>').join('<br>'):'<span class="muted-text">No override — uses default</span>';
+ const defaultControl='<span class="tag '+(enabled?'success':'muted')+'">'+(enabled?'Allowed':'Not allowed')+'</span><label class="switch"><input type="checkbox" data-perm="'+esc(p.permission_key)+'" '+(enabled?'checked':'')+'><span></span></label>';
  return '<div class="permission-capability-row"><div><b>'+esc(titleCase(p.permission_key))+'</b><small>'+esc(descriptions[p.permission_key]||p.description||'')+'</small></div><div class="permission-default-cell">'+defaultControl+'</div><div class="permission-override-cell">'+overrideText+'</div></div>';
 }
 

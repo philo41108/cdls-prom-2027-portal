@@ -144,7 +144,7 @@ const permissionCapabilityChecks = [
   ['student deletion Edge Function checks delete_students through the caller session', deleteStudentFunction.includes('caller.rpc("has_permission",{required_permission:"delete_students"})')],
   ['committee deletion Edge Function checks delete_committee_accounts through the caller session', deleteCommitteeFunction.includes('caller.rpc("has_permission",{required_permission:"delete_committee_accounts"})')],
   ['deposit-round editing reuses the existing edit_payment_schedule permission', permissionCapabilityMigration.includes("where permission_key='edit_payment_schedule'") && source.includes('allowed.edit_payment_schedule')],
-  ['credit refund is clearly marked as reserved until an implementation exists', source.includes('No refund action is currently implemented.') && permissionCapabilityMigration.includes('Reserved until a refund action is implemented.')],
+  ['credit refund is implemented and permission remains configurable', source.includes("supabase.rpc('record_payment_refund'") && source.includes("refund_student_credit:'Refund an exact amount from available student credit.'")],
 ];
 for (const [label, passed] of permissionCapabilityChecks) {
   if (!passed) failures.push(`Permission capability regression: ${label}`);
