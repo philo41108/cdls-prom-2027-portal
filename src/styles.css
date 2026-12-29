@@ -293,3 +293,14 @@ td > :is(button,a){margin-block:2px}
 #global-extension-form>button{flex:0 0 auto;white-space:nowrap;}
 .global-extension-helper{display:block;margin-top:8px;}
 @media(max-width:800px){#global-extension-form>button{flex:0 0 100%;}}
+
+
+/* Committee Statement: compact six-column money ledger with readable wrapping. */
+.statement-metrics{grid-template-columns:repeat(3,minmax(0,1fr));}
+.statement-metrics .metric:last-child span{line-height:1.4}
+.statement-table{width:100%;min-width:920px;table-layout:auto}
+.statement-table th,.statement-table td{padding:12px 14px;vertical-align:top}
+.statement-table .statement-date,.statement-table .statement-money{white-space:nowrap;font-variant-numeric:tabular-nums}
+.statement-table .statement-money{text-align:right;font-weight:650}
+.statement-table .statement-description{min-width:260px;max-width:520px;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:760px){.statement-metrics{grid-template-columns:minmax(0,1fr)}}

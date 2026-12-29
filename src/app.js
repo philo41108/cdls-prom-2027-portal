@@ -11,7 +11,7 @@ const app = $('#app');
 let supabase, session, profile, student, activeTab='overview', currentStudentDetail=null, impersonation=null, permissionCache={}, studentMaintenanceEnabled=false, paymentIntent=null;
 let routeParams=new URLSearchParams(),pendingRecoveryTokenHash=null;
 const paymentProofById=new Map();
-const ROUTE_TABS=new Set(['overview','payments','students','proofs','finance','password_resets','accounts','settings','audit']);
+const ROUTE_TABS=new Set(['overview','payments','students','proofs','finance','statement','password_resets','accounts','settings','audit']);
 function canAccessTab(tab){
  if(!ROUTE_TABS.has(tab)||!profile)return false;
  if(tab==='overview')return true;
@@ -20,6 +20,7 @@ function canAccessTab(tab){
  if(tab==='students')return profile.role==='super_admin'||permissionCache.view_students===true;
  if(tab==='proofs')return profile.role==='super_admin'||permissionCache.view_proofs===true;
  if(tab==='finance')return profile.role==='super_admin'||['record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','view_financial_records'].some(k=>permissionCache[k]);
+ if(tab==='statement')return profile.role==='super_admin'||permissionCache.view_financial_records===true;
  if(tab==='accounts')return profile.role==='super_admin'||permissionCache.delete_committee_accounts===true;
  if(tab==='password_resets')return profile.role==='super_admin'||permissionCache.view_students===true;
  return ['accounts','settings','audit'].includes(tab)&&profile.role==='super_admin';
@@ -135,6 +136,7 @@ function renderNav(){
   if(profile.role==='super_admin'||permissionCache.view_students)items.push(['students','students','Students']);
   if(profile.role==='super_admin'||permissionCache.view_proofs)items.push(['proofs','proofs','Payment proofs']);
   if(profile.role==='super_admin'||['record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','view_financial_records'].some(k=>permissionCache[k]))items.push(['finance','finance','Finance']);
+  if(profile.role==='super_admin'||permissionCache.view_financial_records===true)items.push(['statement','finance','Statement']);
  }
  if(profile.role==='super_admin'||permissionCache.delete_committee_accounts)items.push(['accounts','accounts','Account management']);
  if(profile.role!=='student'&&(profile.role==='super_admin'||permissionCache.view_students))items.push(['password_resets','audit','Password reset requests']);
@@ -220,6 +222,7 @@ async function loadTab(){
     else if(activeTab==='students') await studentsPage();
     else if(activeTab==='proofs') await proofsPage();
     else if(activeTab==='finance') await financePage();
+    else if(activeTab==='statement') await statementPage();
     else if(activeTab==='password_resets') await passwordResetRequestsPage();
     else if(activeTab==='accounts') await accountsPage();
     else if(activeTab==='settings') await settingsPage();
@@ -809,6 +812,62 @@ $('.content').querySelectorAll('[data-delete-round]').forEach(b=>b.onclick=async
   });
  $('#export-proofs-zip')?.addEventListener('click',async()=>{try{const d=await fetchExport();const JSZip=(await import('https://esm.sh/jszip@3.10.1')).default;const zip=new JSZip();const folder=zip.folder('payment-proofs');for(const pr of d.proofs||[]){const {data,error}=await supabase.storage.from(pr.storage_bucket||'payment-proofs').createSignedUrl(pr.storage_path,300);if(error)continue;const res=await fetch(data.signedUrl);if(res.ok)folder.file(`${pr.student_id}/${pr.id}`,await res.blob());}downloadBlob(await zip.generateAsync({type:'blob'}),'cdls-prom-2027-payment-proofs.zip');toast('Proof archive generated.');}catch(e){toast(e.message,'error');}});
 
+}
+
+function statementTypeLabel(type){
+ const labels={payment:'Payment',payment_reversal:'Payment reversal',payment_refund:'Refund',refund:'Refund',obligation:'Obligation',waiver:'Waiver',waiver_reinstatement:'Waiver reinstatement'};
+ return labels[type]||titleCase(String(type||'entry'));
+}
+function statementDate(value){
+ if(!value)return '—';
+ const parsed=new Date(value);
+ return Number.isNaN(parsed.getTime())?'—':parsed.toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
+}
+function statementCashDelta(entry){
+ const amount=Math.abs(Number(entry.amount_minor||0));
+ if(entry.type==='payment')return amount;
+ if(entry.type==='payment_reversal'||entry.type==='payment_refund'||entry.type==='refund')return -amount;
+ return 0;
+}
+async function statementPage(){
+ if(!(profile.role==='super_admin'||permissionCache.view_financial_records===true)){
+  throw new Error('You do not have permission to view the committee Statement.');
+ }
+ const {data:directory,error:directoryError}=await supabase.rpc('admin_student_directory');
+ if(directoryError)throw directoryError;
+ const students=directory||[];
+ const nameById=new Map(students.map(s=>[s.student_id,s.full_name||s.student_number||'Student']));
+ const ledgerResults=await Promise.all(students.map(async s=>{
+  const {data,error}=await supabase.rpc('get_student_money_ledger',{p_student_id:s.student_id});
+  if(error)throw error;
+  const result=Array.isArray(data)?data[0]:data;
+  return (result?.ledger||[]).map(entry=>({...entry,student_id:s.student_id,student_name:nameById.get(s.student_id)||'Student'}));
+ }));
+ const typeOrder={payment:0,payment_reversal:1,payment_refund:2,refund:2,obligation:3,waiver:4,waiver_reinstatement:5};
+ const entries=ledgerResults.flat().sort((a,b)=>{
+  const byDate=new Date(a.date||0).getTime()-new Date(b.date||0).getTime();
+  if(byDate)return byDate;
+  const byType=(typeOrder[a.type]??99)-(typeOrder[b.type]??99);
+  if(byType)return byType;
+  return String(a.entry_id||'').localeCompare(String(b.entry_id||''));
+ });
+ let balance=0,moneyIn=0,moneyOut=0;
+ const rows=entries.map(entry=>{
+  const delta=statementCashDelta(entry);
+  if(delta>0)moneyIn+=delta;
+  if(delta<0)moneyOut+=Math.abs(delta);
+  balance+=delta;
+  return {...entry,statement_balance_minor:balance};
+ });
+ $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">COMMITTEE FINANCIAL RECORD</span><h2>Statement</h2><p>Every student ledger entry, in date order.</p></div><span class="student-tag">${rows.length} entries</span></div>
+ <div class="metrics-grid statement-metrics">
+  ${metric('Money in',money(moneyIn),'Student payments','green')}
+  ${metric('Money out',money(moneyOut),'Reversals and refunds','')}
+  ${metric('Balance of student money held by the committee',money(balance),'Money held for students, not the prom’s own balance.','blue')}
+ </div>
+ <div class="panel"><div class="panel-head"><div><h3>All student transactions</h3><p>Obligations and waivers are shown for context and do not change the cash balance.</p></div></div>
+  ${rows.length?`<div class="table-wrap"><table class="statement-table"><thead><tr><th>Date</th><th>Student</th><th>Type</th><th>Description</th><th>Amount</th><th>Balance</th></tr></thead><tbody>${rows.map(entry=>`<tr><td class="statement-date">${statementDate(entry.date)}</td><td>${esc(entry.student_name)}</td><td>${esc(statementTypeLabel(entry.type))}</td><td class="statement-description">${esc(entry.description||'—')}</td><td class="statement-money">${money(entry.amount_minor)}</td><td class="statement-money">${money(entry.statement_balance_minor)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">No ledger entries found.</div>'}
+ </div>`;
 }
 
 function permissionSummaryRow(p,roleMap,overrides,accountMap){
