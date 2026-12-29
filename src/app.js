@@ -241,7 +241,16 @@ async function financePage(){
  ]);
  for(const x of [rounds,payments,obligations,allocations])if(x.error)throw x.error;
  const names=Object.fromEntries(directory.map(s=>[s.student_id,s]));
- const lateFees=allowed.view_financial_records? (await obligationBalances(obligations.data||[],allocations.data||[])).filter(o=>o.remaining>0):[];
+ const dossierCache=new Map();
+ const lateFees=allowed.view_financial_records? (await Promise.all((obligations.data||[]).map(async ob=>{
+   if(!dossierCache.has(ob.student_id)) dossierCache.set(ob.student_id,supabase.rpc('admin_get_student_dossier',{p_student_id:ob.student_id}));
+   const {data:dossier,error}=await dossierCache.get(ob.student_id);if(error)throw error;
+   const detail=(dossier?.obligations||[]).find(x=>x.obligation?.id===ob.id);
+   if(!detail)throw new Error('Could not find late-fee obligation in the authorized student dossier.');
+   const paid=(detail.allocations||[]).reduce((sum,a)=>sum+Number(a.amount_minor||0),0);
+   const waived=(detail.waivers||[]).reduce((sum,w)=>sum+Math.max(0,Number(w.waiver?.amount_minor||0)-(w.reinstatements||[]).reduce((n,r)=>n+Number(r.amount_minor||0),0)),0);
+   return {...ob,paid,waived,remaining:Math.max(0,Number(detail.outstanding_minor||0))};
+ })).then(rows=>rows.filter(o=>o.remaining>0))):[];
  const studentOptions=directory.map(s=>`<option value="${s.student_id}">${esc(s.full_name||s.student_number||'Student')} · ${esc(s.student_number||'')}</option>`).join('');
  $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">FINANCIAL OPERATIONS</span><h2>Finance</h2><p>Manage instalments, record payments and handle late-fee actions.</p></div><span class="student-tag">Permission controlled</span></div>
  ${profile.role==='super_admin'||permissionCache.view_reports?`<div class="panel"><div class="panel-head"><div><h3>Financial exports & backup</h3><p>Download a two-sheet finance workbook or CSV backup. Credentials and password hashes are never included.</p></div></div><div class="detail-actions"><button class="primary" id="export-workbook">Export Excel workbook</button><button class="small-button" id="export-csv">Export CSV files</button><button class="small-button" id="export-proofs-zip">Download proof archive</button></div></div>`:''}
