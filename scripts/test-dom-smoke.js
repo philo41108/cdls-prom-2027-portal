@@ -211,7 +211,7 @@ for (const [label, passed] of studentResetRequestChecks) {
 
 const workbookChecks = [
   ['finance workbook uses ExcelJS', source.includes("import('https://esm.sh/exceljs@4.4.0')") && !source.includes("import('https://esm.sh/xlsx@0.18.5')")],
-  ['workbook sheet order is Summary, Students, Obligations, Payments, Refunds, Proofs', ['Summary','Students','Obligations','Payments','Refunds','Proofs'].every((name,index)=>source.indexOf(`makeSheet('${name}'`)>=(index===0?0:source.indexOf(`makeSheet('${['Summary','Students','Obligations','Payments','Refunds','Proofs'][index-1]}'`))) )],
+  ['workbook sheet order is Summary, Students, Obligations, Payments, Refunds, Proofs', (()=>{const names=['Summary','Students','Obligations','Payments','Refunds','Proofs'];const positions=names.map(name=>source.indexOf(`makeSheet('${name}'`));return positions.every((position,index)=>position>=0&&(index===0||position>positions[index-1]));})()],
   ['Students export retains its eight original columns in order', source.includes("makeSheet('Students',['Student','Student number','Package fee (EGP)','Total obligations (EGP)','Net paid (EGP)','Net collected (EGP)','Outstanding (EGP)','Available credit (EGP)'],studentRows)")],
   ['all sheets freeze the header, filter used range and style alternating rows', source.includes("state:'frozen',ySplit:1") && source.includes('ws.autoFilter=') && source.includes('rowNumber%2===0')],
   ['all sheets use dark white-text headers', source.includes("fgColor:{argb:'FF17365D'}") && source.includes("color:{argb:'FFFFFFFF'}")],
