@@ -24,8 +24,9 @@ Deno.serve(async (req: Request) => {
   if(authError||!authData.user)return json({error:"Invalid session"},401);
   const actorId=authData.user.id;
   const {data:actor,error:actorError}=await admin.from("profiles").select("id,role,is_active,must_change_password").eq("id",actorId).maybeSingle();
-  if(actorError||!actor||actor.role!=="super_admin"||!actor.is_active||actor.must_change_password)
-    return json({error:"Only an active Super Admin can permanently delete a student"},403);
+  if(actorError||!actor||!actor.is_active||actor.must_change_password)return json({error:"An active account with a completed password change is required"},403);
+  const {data:allowed,error:permissionError}=await caller.rpc("has_permission",{required_permission:"delete_students"});
+  if(permissionError||allowed!==true)return json({error:"You do not have permission to permanently delete a student"},403);
 
   let body:{student_id?:unknown;audit_id?:unknown;confirm_name?:unknown};
   try{body=await req.json();}catch{return json({error:"Invalid JSON body"},400);}

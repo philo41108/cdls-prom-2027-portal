@@ -3,6 +3,9 @@ import { readFile } from 'node:fs/promises';
 const source = await readFile('src/app.js', 'utf8');
 const obligationRemovalMigration = await readFile('supabase/migrations/20261229233000_unified_student_obligation_removal.sql', 'utf8');
 const roundAudienceMigration = await readFile('supabase/migrations/20261229234000_round_audience_management.sql', 'utf8');
+const permissionCapabilityMigration = await readFile('supabase/migrations/20261229235900_permissions_panel_capability_expansion.sql', 'utf8');
+const deleteStudentFunction = await readFile('supabase/functions/admin-delete-student/index.ts', 'utf8');
+const deleteCommitteeFunction = await readFile('supabase/functions/admin-delete-committee-account/index.ts', 'utf8');
 const failures = [];
 
 // The $ helper returns one Element. Any direct method call on its result must
@@ -128,6 +131,22 @@ const routingChecks = [
 ];
 for (const [label, passed] of routingChecks) {
   if (!passed) failures.push(`Routing regression: ${label}`);
+}
+
+
+const permissionCapabilityChecks = [
+  ['permission panel shows committee defaults and individual overrides side by side', source.includes('Committee default') && source.includes('Individual override') && source.includes('permissionSummaryRow')],
+  ['existing override RPC wiring remains intact', source.includes("set_committee_role_permission") && source.includes("set_committee_user_permission") && source.includes("clear_committee_user_permission_override")],
+  ['permission cache loads the full capability set', source.includes("'delete_deposit_rounds'") && source.includes("'refund_student_credit'") && source.includes("'edit_extra_charge_amount'") && source.includes("'remove_student_obligations'") && source.includes("'delete_students'") && source.includes("'delete_committee_accounts'") && source.includes("'edit_payment_schedule'")],
+  ['new committee capabilities default to denied', ['delete_deposit_rounds','refund_student_credit','edit_extra_charge_amount','remove_student_obligations','delete_students','delete_committee_accounts'].every(k => permissionCapabilityMigration.includes("('committee_member'::public.app_role,'"+k+"',false)") )],
+  ['delegated database actions consult has_permission-backed permission keys', permissionCapabilityMigration.includes("public.require_permission('delete_deposit_rounds')") && permissionCapabilityMigration.includes("public.require_permission('edit_extra_charge_amount')") && permissionCapabilityMigration.includes("public.require_permission('remove_student_obligations')") && permissionCapabilityMigration.includes("public.require_permission('delete_students')") && permissionCapabilityMigration.includes("public.require_permission('delete_committee_accounts')")],
+  ['student deletion Edge Function checks delete_students through the caller session', deleteStudentFunction.includes('caller.rpc("has_permission",{required_permission:"delete_students"})')],
+  ['committee deletion Edge Function checks delete_committee_accounts through the caller session', deleteCommitteeFunction.includes('caller.rpc("has_permission",{required_permission:"delete_committee_accounts"})')],
+  ['deposit-round editing reuses the existing edit_payment_schedule permission', permissionCapabilityMigration.includes("where permission_key='edit_payment_schedule'") && source.includes('allowed.edit_payment_schedule')],
+  ['credit refund is clearly marked as reserved until an implementation exists', source.includes('No refund action is currently implemented.') && permissionCapabilityMigration.includes('Reserved until a refund action is implemented.')],
+];
+for (const [label, passed] of permissionCapabilityChecks) {
+  if (!passed) failures.push(`Permission capability regression: ${label}`);
 }
 
 if (failures.length) {
