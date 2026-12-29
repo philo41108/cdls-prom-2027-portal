@@ -88,6 +88,8 @@ begin
   end if;
 
   perform pg_advisory_xact_lock(hashtext('cdls_deposit_schedule'));
+  perform pg_advisory_xact_lock(hashtextextended(x::text,20261229))
+  from unnest(v_student_ids) x order by x;
   perform 1 from public.students s
   where s.id=any(v_student_ids)
   order by s.id for update;
@@ -223,6 +225,11 @@ begin
   v_removed_ids:=array(select x from unnest(v_current_ids) x where not x=any(v_desired_ids) order by x);
 
   v_affected_ids:=array(select distinct x from unnest(v_current_ids||v_desired_ids) x order by x);
+  perform pg_advisory_xact_lock(hashtextextended(x::text,20261229))
+  from unnest(v_affected_ids) x order by x;
+  perform 1 from public.students s
+  where s.id=any(v_affected_ids)
+  order by s.id for update;
   select coalesce(sum(p.amount_minor),0)::bigint into v_paid_before
   from public.payments p
   where p.student_id=any(v_affected_ids) and p.status::text in ('confirmed','reversal');
