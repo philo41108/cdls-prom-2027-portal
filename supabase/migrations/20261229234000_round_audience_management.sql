@@ -171,14 +171,62 @@ begin
 end
 $function$;
 
--- Remove legacy/other overloads only when they exist. Production may have a
--- seven-argument signature whose argument types differ from the historical
--- definition, so discover overloads from the catalog rather than assuming
--- their exact identity. Keep only the new ten-argument entry point.
+-- Identify the ten-argument function just created above by its declared
+-- argument names and count. Derive its identity signature from pg_proc, then
+-- remove every other overload without comparing separately-built type arrays.
 do $migration$
 declare
+  v_keep_oid oid;
+  v_keep_count integer;
   v_signature text;
+  v_remaining text;
+  v_remaining_count integer;
 begin
+  select count(*)::integer
+    into v_keep_count
+  from pg_catalog.pg_proc p
+  join pg_catalog.pg_namespace n on n.oid=p.pronamespace
+  where n.nspname='public'
+    and p.proname='create_deposit_round'
+    and p.prokind='f'
+    and p.pronargs=10
+    and p.proargnames=array[
+      'p_name','p_amount_minor','p_due_at','p_late_fee_minor',
+      'p_description','p_sequence_no','p_allow_over_package_fee',
+      'p_audience_mode','p_student_ids','p_reason'
+    ]::text[];
+
+  if v_keep_count <> 1 then
+    select coalesce(string_agg(
+      format('(%s)',pg_get_function_identity_arguments(p.oid)),
+      '; ' order by p.pronargs,pg_get_function_identity_arguments(p.oid)
+    ),'<none>')
+      into v_remaining
+    from pg_catalog.pg_proc p
+    join pg_catalog.pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public'
+      and p.proname='create_deposit_round'
+      and p.prokind='f';
+
+    raise exception
+      'Expected one newly-created ten-argument create_deposit_round identified by argument names; found %. Remaining overloads: %',
+      v_keep_count,v_remaining;
+  end if;
+
+  select p.oid,pg_get_function_identity_arguments(p.oid)
+    into v_keep_oid,v_signature
+  from pg_catalog.pg_proc p
+  join pg_catalog.pg_namespace n on n.oid=p.pronamespace
+  where n.nspname='public'
+    and p.proname='create_deposit_round'
+    and p.prokind='f'
+    and p.pronargs=10
+    and p.proargnames=array[
+      'p_name','p_amount_minor','p_due_at','p_late_fee_minor',
+      'p_description','p_sequence_no','p_allow_over_package_fee',
+      'p_audience_mode','p_student_ids','p_reason'
+    ]::text[];
+
   for v_signature in
     select pg_get_function_identity_arguments(p.oid)
     from pg_catalog.pg_proc p
@@ -186,34 +234,32 @@ begin
     where n.nspname='public'
       and p.proname='create_deposit_round'
       and p.prokind='f'
-      and not (
-        p.pronargs=10
-        and p.proargtypes::oid[]=array[
-          'text'::regtype::oid,
-          'bigint'::regtype::oid,
-          'date'::regtype::oid,
-          'bigint'::regtype::oid,
-          'text'::regtype::oid,
-          'integer'::regtype::oid,
-          'boolean'::regtype::oid,
-          'text'::regtype::oid,
-          'uuid[]'::regtype::oid,
-          'text'::regtype::oid
-        ]::oid[]
-      )
+      and p.oid<>v_keep_oid
   loop
     execute format('drop function public.create_deposit_round(%s)',v_signature);
   end loop;
 
-  if (
-    select count(*)
-    from pg_catalog.pg_proc p
-    join pg_catalog.pg_namespace n on n.oid=p.pronamespace
-    where n.nspname='public'
-      and p.proname='create_deposit_round'
-      and p.prokind='f'
-  ) <> 1 then
-    raise exception 'Expected exactly one public.create_deposit_round function after overload cleanup';
+  select count(*)::integer,
+         coalesce(string_agg(
+           format('(%s)',pg_get_function_identity_arguments(p.oid)),
+           '; ' order by p.pronargs,pg_get_function_identity_arguments(p.oid)
+         ),'<none>')
+    into v_remaining_count,v_remaining
+  from pg_catalog.pg_proc p
+  join pg_catalog.pg_namespace n on n.oid=p.pronamespace
+  where n.nspname='public'
+    and p.proname='create_deposit_round'
+    and p.prokind='f';
+
+  if v_remaining_count <> 1
+     or not exists (
+       select 1 from pg_catalog.pg_proc p
+       where p.oid=v_keep_oid
+         and p.pronargs=10
+     ) then
+    raise exception
+      'Expected exactly the new ten-argument public.create_deposit_round after overload cleanup; found %. Remaining overloads: %',
+      v_remaining_count,v_remaining;
   end if;
 end
 $migration$;
