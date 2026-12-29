@@ -324,9 +324,34 @@ begin
 end
 $function$;
 
+create or replace function public.admin_get_deposit_round_audience(p_round_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path to ''
+as $function$
+declare
+  v_actor uuid:=public.require_super_admin();
+  v_round public.deposit_rounds%rowtype;
+  v_member_ids uuid[];
+begin
+  select * into v_round from public.deposit_rounds where id=p_round_id;
+  if not found then raise exception 'Deposit round not found'; end if;
+  select coalesce(array_agg(o.student_id order by o.student_id),'{}'::uuid[])
+    into v_member_ids
+  from public.obligations o
+  where o.deposit_round_id=p_round_id and o.obligation_type='instalment';
+  return jsonb_build_object(
+    'round_id',p_round_id,
+    'audience_mode',v_round.audience_mode,
+    'student_ids',to_jsonb(v_member_ids)
+  );
+end
+$function$;
+
 revoke all on function public.create_deposit_round(text,bigint,date,bigint,text,integer,boolean,text,uuid[],text) from public,anon;
 grant execute on function public.create_deposit_round(text,bigint,date,bigint,text,integer,boolean,text,uuid[],text) to authenticated;
-revoke all on function public.admin_update_deposit_round_audience(uuid,text,uuid[],text) from public,anon;
+revoke all on function public.admin_get_deposit_round_audience(uuid) from public,anon;\ngrant execute on function public.admin_get_deposit_round_audience(uuid) to authenticated;\nrevoke all on function public.admin_update_deposit_round_audience(uuid,text,uuid[],text) from public,anon;
 grant execute on function public.admin_update_deposit_round_audience(uuid,text,uuid[],text) to authenticated;
 
 commit;
