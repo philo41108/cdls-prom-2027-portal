@@ -213,12 +213,77 @@ function proofCell(payment,proofs=[]){
  paymentProofById.set(proof.id,proof);
  return `<span class="proof-actions"><button class="text-button" type="button" data-open-proof="${proof.id}">View</button><button class="text-button" type="button" data-download-proof="${proof.id}">Download</button></span>`;
 }
+function paymentProofFilename(proof){
+ const student=(proof.student_name||proof.student_number||'student').trim();
+ const context=(proof.context_label||'payment-proof').trim();
+ const day=(proof.submitted_at||proof.payment_date||new Date().toISOString()).slice(0,10);
+ const rawExt=(proof.storage_path||'').split('/').pop().split('.').pop().toLowerCase();
+ const ext=/^[a-z0-9]{2,5}$/.test(rawExt)?rawExt:'file';
+ const clean=value=>value.normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,60)||'proof';
+ return `${clean(student)}-${clean(context)}-${day}.${ext}`;
+}
+async function fetchPaymentProofBlob(proof){
+ const {data,error}=await supabase.storage.from(proof.storage_bucket||'payment-proofs').createSignedUrl(proof.storage_path,300);
+ if(error||!data?.signedUrl)throw new Error(error?.message||'Could not create a secure proof link.');
+ const response=await fetch(data.signedUrl);
+ if(!response.ok)throw new Error(`The uploaded file could not be loaded (HTTP ${response.status}).`);
+ return await response.blob();
+}
+function closePaymentProofViewer(){
+ const root=$('#payment-proof-viewer-root');if(!root)return;
+ if(root._onKey)document.removeEventListener('keydown',root._onKey);
+ if(root._objectUrl)URL.revokeObjectURL(root._objectUrl);
+ if(root._previousOverflow!==undefined)document.body.style.overflow=root._previousOverflow;
+ root.innerHTML='';root.remove();
+}
 async function openPaymentProof(id,download=false){
  const proof=paymentProofById.get(id);if(!proof){toast('The proof record is not available.','error');return;}
- const tab=window.open('about:blank','_blank');
- const {data,error}=await supabase.storage.from(proof.storage_bucket||'payment-proofs').createSignedUrl(proof.storage_path,300,{download:download?true:false});
- if(error||!data?.signedUrl){if(tab)tab.close();toast(error?.message||'Could not create a secure proof link.','error');return;}
- if(tab)tab.location.href=data.signedUrl;else toast('Your browser blocked the new tab. Allow pop-ups and try again.','error');
+ const filename=paymentProofFilename(proof);
+ if(download){
+  const button=document.querySelector(`[data-download-proof="${CSS.escape(id)}"]`);
+  if(button){button.disabled=true;button.textContent='Downloading…';}
+  try{
+   const blob=await fetchPaymentProofBlob(proof),url=URL.createObjectURL(blob),anchor=document.createElement('a');
+   anchor.href=url;anchor.download=filename;document.body.appendChild(anchor);anchor.click();anchor.remove();
+   setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch(error){toast(error.message||'Could not download this proof.','error');}
+  finally{if(button){button.disabled=false;button.textContent='Download';}}
+  return;
+ }
+ closePaymentProofViewer();
+ const root=document.createElement('div');root.id='payment-proof-viewer-root';
+ root.className='payment-proof-viewer-root';root.dataset.proofId=id;
+ root._previousOverflow=document.body.style.overflow;document.body.style.overflow='hidden';
+ root.innerHTML=`<div class="proof-viewer-backdrop" data-proof-viewer-backdrop><section class="proof-viewer-dialog" role="dialog" aria-modal="true" aria-label="Payment proof"><header class="proof-viewer-header"><div><span class="eyebrow">PAYMENT PROOF</span><h3>${esc(filename)}</h3></div><div class="proof-viewer-actions"><button class="small-button" type="button" data-proof-viewer-download>Download</button><button class="close-detail" type="button" data-proof-viewer-close aria-label="Close">${uiIcon('close')}</button></div></header><div class="proof-viewer-body" data-proof-viewer-body><div class="proof-viewer-loading">Loading uploaded proof…</div></div></section></div>`;
+ document.body.appendChild(root);
+ const close=()=>closePaymentProofViewer();
+ const onKey=e=>{if(e.key==='Escape'&&$('#payment-proof-viewer-root')===root)close();};
+ root._onKey=onKey;document.addEventListener('keydown',onKey);
+ root.querySelector('[data-proof-viewer-close]').onclick=close;
+ root.querySelector('[data-proof-viewer-backdrop]').onclick=e=>{if(e.target===e.currentTarget)close();};
+ root.querySelector('[data-proof-viewer-download]').onclick=()=>openPaymentProof(id,true);
+ try{
+  const blob=await fetchPaymentProofBlob(proof);
+  if($('#payment-proof-viewer-root')!==root)return;
+  const objectUrl=URL.createObjectURL(blob);root._objectUrl=objectUrl;
+  const ext=(proof.storage_path||'').split('.').pop().toLowerCase();
+  const type=blob.type||(/^(png|jpe?g|gif|webp|bmp|avif)$/i.test(ext)?'image/'+(ext==='jpg'?'jpeg':ext):ext==='pdf'?'application/pdf':'');
+  const body=root.querySelector('[data-proof-viewer-body]');
+  if(type.startsWith('image/')){
+   const img=document.createElement('img');img.className='proof-viewer-image';img.alt='Uploaded payment proof';img.src=objectUrl;
+   img.onerror=()=>{body.innerHTML='<div class="notice warning">The uploaded image could not be displayed. The proof row is still available; try downloading the file.</div>';};
+   body.replaceChildren(img);
+  }else if(type==='application/pdf'||ext==='pdf'){
+   const frame=document.createElement('iframe');frame.className='proof-viewer-pdf';frame.title='Uploaded payment proof PDF';frame.src=objectUrl;
+   body.replaceChildren(frame);
+  }else{
+   body.innerHTML='<div class="proof-viewer-unavailable"><h4>Preview is not available for this file type.</h4><p>You can still download the uploaded proof.</p><button class="primary" type="button" data-proof-viewer-download-body>Download file</button></div>';
+   body.querySelector('[data-proof-viewer-download-body]').onclick=()=>openPaymentProof(id,true);
+  }
+ }catch(error){
+  if($('#payment-proof-viewer-root')!==root)return;
+  root.querySelector('[data-proof-viewer-body]').innerHTML=`<div class="notice warning proof-viewer-error"><b>Could not load this proof.</b><p>${esc(error.message||'The uploaded file is unavailable right now.')}</p><p>The proof record has not been changed. Close this window to return to the same filtered list.</p></div>`;
+ }
 }
 function bindPaymentProofButtons(root=$('.content')){
  root?.querySelectorAll('[data-open-proof]').forEach(b=>b.onclick=()=>openPaymentProof(b.dataset.openProof,false));
