@@ -310,7 +310,7 @@ async function accountsPage(){
   const name=b.dataset.name,email=b.dataset.email;
   const v=await showPortalDialog({
    title:'Permanently remove login?',
-   description:`This permanently deletes the Auth login for ${name} (${email}) and removes sign-in access. The profile record remains as inactive, and financial records, proofs and audit history are retained. This cannot be undone. A reason and exact full-name confirmation are required.`,
+   description:`This permanently deletes the Auth login for ${name} (${email}) and removes sign-in access. The profile record is removed as well. Financial records, proofs and audit history are retained; historical attribution fields are detached, and the audit log keeps the deleted account’s name. This cannot be undone. A reason and exact full-name confirmation are required.`,
    fields:[{name:'confirm_name',label:`Type the full name exactly: ${name}`,required:true},{name:'reason',label:'Reason for deleting this account',required:true}],
    submitLabel:'Delete login permanently',danger:true
   });
