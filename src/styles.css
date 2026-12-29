@@ -272,4 +272,4 @@ td > :is(button,a) + :is(button,a){margin-left:8px}
 td > :is(button,a){margin-block:2px}
 
 /* Prevent native date controls from exceeding finance-form grid tracks. */
-.finance-form input[type=date]{min-width:0;width:100%;max-width:100%}
+.finance-form input[type=date],.finance-form input[type=datetime-local]{min-width:0;width:100%;max-width:100%;box-sizing:border-box}
