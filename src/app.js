@@ -98,10 +98,23 @@ function showPortalMessage({title,content,copyText=null,copyLabel='Copy'}){
  return new Promise(resolve=>{const root=portalDialogRoot();root.innerHTML=`<div class="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="portal-message-title"><div class="panel-head"><div><span class="eyebrow">CDLS PROM 2027</span><h3 id="portal-message-title">${esc(title)}</h3></div></div>${content}<div class="modal-actions">${copyText!==null?`<button class="small-button" id="portal-message-copy">${esc(copyLabel)}</button>`:''}<button class="primary" id="portal-message-done">Done</button></div></div></div>`;$('#portal-message-done').onclick=()=>{root.innerHTML='';resolve();};if(copyText!==null)$('#portal-message-copy').onclick=async()=>{try{await navigator.clipboard.writeText(copyText);toast('Copied to clipboard.');}catch{toast('Clipboard access was unavailable.','error');}};});
 }
 
+async function endOpenImpersonationSessions(adminUserId){
+ if(!adminUserId)return;
+ try{
+  const {data:sessions,error}=await supabase.from('impersonation_sessions').select('id').eq('admin_user_id',adminUserId).is('ended_at',null);
+  if(error)throw error;
+  for(const row of sessions||[]){
+   try{
+    const {error:endError}=await supabase.rpc('end_student_impersonation',{p_session_id:row.id});
+    if(endError)throw endError;
+   }catch(error){console.warn('Unable to close an open impersonation session.',error);}
+  }
+ }catch(error){console.warn('Unable to check for open impersonation sessions.',error);}
+}
 function button(label, attrs='') { return `<button ${attrs}>${label}</button>`; }
 function shell(content) {
  app.innerHTML=`<div class="layout"><aside class="sidebar"><div class="brand"><div class="brand-mark">P</div><div><b>CDLS PROM</b><small>CLASS OF 2027</small></div></div><div class="side-label">WORKSPACE</div><nav id="nav"></nav></aside><main class="main"><header class="topbar"><div><span class="eyebrow">PAYMENT MANAGEMENT</span><h1 id="page-title">${activeTab==='overview'?'Overview':titleCase(activeTab)}</h1></div><div class="top-actions"><span class="status-pill"><i></i> Secure portal</span><div class="avatar-menu-wrap"><button class="top-avatar" id="avatar-menu-trigger" aria-label="Account menu" aria-expanded="false">${esc((profile?.full_name||'U').slice(0,1).toUpperCase())}</button><div class="avatar-menu" id="avatar-menu" hidden><div class="avatar-menu-user"><b>${esc(profile?.full_name||'User')}</b><small>${esc(session?.user?.email||'')}</small></div><button class="avatar-menu-signout" id="signout">Sign out</button></div></div></div></header><section class="content">${content}</section></main></div><div id="toast" class="toast"></div>`;
- const signOutPortal=async()=>{if(impersonation)await supabase.rpc('end_student_impersonation',{p_session_id:impersonation.sessionId});await supabase.auth.signOut();};
+ const signOutPortal=async()=>{await endOpenImpersonationSessions(profile?.id);impersonation=null;student=null;await supabase.auth.signOut();};
  const trigger=$('#avatar-menu-trigger'),menu=$('#avatar-menu');
  trigger.onclick=()=>{const open=menu.hidden;menu.hidden=!open;trigger.setAttribute('aria-expanded',String(open));};
  $('#signout').onclick=signOutPortal;
@@ -172,8 +185,8 @@ async function loadUser(){
   if(profile.role==='student'){
     student=null;studentMaintenanceEnabled=false;
   } else if(profile.role==='super_admin'){
-    const {data:openSession}=await supabase.from('impersonation_sessions').select('id,student_id').eq('admin_user_id',profile.id).is('ended_at',null).order('started_at',{ascending:false}).limit(1).maybeSingle();
-    if(openSession)impersonation={sessionId:openSession.id,studentId:openSession.student_id};
+    impersonation=null;student=null;
+    await endOpenImpersonationSessions(profile.id);
   }
   await refreshPermissions();restoreRoute();shell('');await loadTab();
 }
