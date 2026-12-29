@@ -2,6 +2,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.121.0';
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
 
 const $ = (s, root=document) => root.querySelector(s);
+function studentAvailableCreditMinor(paidMinor,allocatedMinor,refundedMinor){return Math.max(0,Number(paidMinor||0)-Number(allocatedMinor||0)-Number(refundedMinor||0));}
 const money = (minor=0) => new Intl.NumberFormat('en-EG',{style:'currency',currency:'EGP',maximumFractionDigits:2}).format(Number(minor||0)/100);
 const date = (v) => v ? new Date(v+'T00:00:00').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}) : '—';
 const esc = (v='') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -236,7 +237,7 @@ async function studentData(id){
   const paid=(p.data||[]).filter(x=>['confirmed','reversal'].includes(x.status)).reduce((s,x)=>s+Number(x.amount_minor||0),0);
   const allocated=alloc.reduce((s,x)=>s+Number(x.amount_minor||0),0);
   const refunded=(ledger||[]).filter(e=>e.type==='payment_refund').reduce((sum,e)=>sum+Math.abs(Number(e.amount_minor||0)),0);
-  const credit=Math.max(0,paid-allocated-refunded);
+  const credit=studentAvailableCreditMinor(paid,allocated,refunded);
   const due=outstanding.reduce((s,x)=>s+x.remaining,0);
   return {obligations:outstanding,payments:p.data||[],proofs:proofs.data||[],paid,credit,due,allocated,owed:outstanding.reduce((s,x)=>s+x.net_obligation_minor,0)};
 }
@@ -381,7 +382,7 @@ async function studentDetail(id,rows){
  if(error||refundError){detail.innerHTML=`<div class="empty-state">${esc(error?.message||refundError?.message)}</div>`;return;}
  const st=data.student, payments=data.payments||[], obligations=data.obligations||[], proofs=data.proofs||[], refunds=refundRows||[];
  const paid=payments.filter(p=>p.status==='confirmed'||p.status==='reversal').reduce((a,p)=>a+Number(p.amount_minor),0);
- const due=obligations.reduce((a,x)=>a+Number(x.outstanding_minor||0),0);const allocatedToObligations=obligations.reduce((sum,x)=>sum+(x.allocations||[]).reduce((n,a)=>n+Number(a.amount_minor||0),0),0);const totalOwed=due+allocatedToObligations;const credit=Number(data.available_credit_minor||0);
+ const due=obligations.reduce((a,x)=>a+Number(x.outstanding_minor||0),0);const allocatedToObligations=obligations.reduce((sum,x)=>sum+(x.allocations||[]).reduce((n,a)=>n+Number(a.amount_minor||0),0),0);const totalOwed=due+allocatedToObligations;const refunded=refunds.reduce((sum,r)=>sum+Number(r.amount_minor||0),0);const credit=studentAvailableCreditMinor(paid,allocatedToObligations,refunded);
  const next=obligations.filter(x=>Number(x.outstanding_minor)>0).map(x=>x.obligation).sort((a,b)=>a.due_at.localeCompare(b.due_at))[0];
  detail.innerHTML=`<div class="panel detail-panel">
  <div class="panel-head"><div><span class="eyebrow">STUDENT PROFILE</span><h3>${esc(st.full_name||st.student_number||'Student')}</h3><p>${esc(st.email||'')} · ${esc(st.student_number||'No student ID')}</p></div><div class="detail-actions"><button class="small-button" id="reset-student-password">Reset password</button><button class="close-detail" id="close-detail" aria-label="Close profile">${uiIcon('close')}</button></div></div>

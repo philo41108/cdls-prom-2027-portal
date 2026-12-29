@@ -150,6 +150,14 @@ for (const [label, passed] of permissionCapabilityChecks) {
   if (!passed) failures.push(`Permission capability regression: ${label}`);
 }
 
+// Student-facing and dossier credit must share one calculation.
+const creditHelper = 'function studentAvailableCreditMinor(paidMinor,allocatedMinor,refundedMinor){return Math.max(0,Number(paidMinor||0)-Number(allocatedMinor||0)-Number(refundedMinor||0));}';
+const creditCallCount = (source.match(/studentAvailableCreditMinor\\(/g) || []).length;
+const duplicatedCreditExpression = /Math\\.max\\(0,paid-allocated-refunded/;
+if (!source.includes(creditHelper) || creditCallCount !== 3 || duplicatedCreditExpression.test(source)) {
+  failures.push('student and dossier available credit share one calculation');
+}
+
 if (failures.length) {
   console.error(failures.join('\n'));
   process.exit(1);
