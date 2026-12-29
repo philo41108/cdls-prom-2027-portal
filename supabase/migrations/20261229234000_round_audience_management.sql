@@ -208,9 +208,10 @@ begin
     select coalesce(array_agg(s.id order by s.id),'{}'::uuid[])
       into v_desired_ids
     from public.students s
-    where s.is_active and s.id=any(p_student_ids);
+    where s.id=any(p_student_ids)
+      and (s.is_active or s.id=any(v_current_ids));
     if cardinality(v_desired_ids)<>cardinality(p_student_ids) then
-      raise exception 'Every selected student must exist and be active';
+      raise exception 'Selected students must be active, unless they are already members being retained';
     end if;
   else
     select coalesce(array_agg(s.id order by s.id),'{}'::uuid[])
@@ -223,6 +224,12 @@ begin
 
   v_added_ids:=array(select x from unnest(v_desired_ids) x where not x=any(v_current_ids) order by x);
   v_removed_ids:=array(select x from unnest(v_current_ids) x where not x=any(v_desired_ids) order by x);
+  if exists(
+    select 1 from public.students s
+    where s.id=any(v_added_ids) and not s.is_active
+  ) then
+    raise exception 'Only active students can be added to a round';
+  end if;
 
   v_affected_ids:=array(select distinct x from unnest(v_current_ids||v_desired_ids) x order by x);
   perform pg_advisory_xact_lock(hashtextextended(x::text,20261229))
