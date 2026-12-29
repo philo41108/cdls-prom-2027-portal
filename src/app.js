@@ -763,15 +763,21 @@ $('.content').querySelectorAll('[data-delete-round]').forEach(b=>b.onclick=async
  $('#export-workbook')?.addEventListener('click',async()=>{
    try{
     const d=await fetchExport();
-    const XLSX=await import('https://esm.sh/xlsx@0.18.5');
-    const students=d.students||[],summary=d.student_totals||[],obligationRows=d.obligation_financials||[];
+    const ExcelJSModule=await import('https://esm.sh/exceljs@4.4.0');
+    const ExcelJS=ExcelJSModule.default||ExcelJSModule;
+    const wb=new ExcelJS.Workbook();
+    wb.creator='CDLS Prom 2027 Payment Portal';
+    wb.subject='Reconciled Prom finance export';
+    wb.title='CDLS Prom 2027 Finance';
+    wb.created=new Date();
+    const students=d.students||[],studentTotals=d.student_totals||[],obligationRows=d.obligation_financials||[];
     const rounds=d.rounds||[],payments=d.payments||[],proofs=d.proofs||[],refunds=d.refunds||[],allocations=d.allocations||[];
     const moneyTotals=Array.isArray(d.money_totals)?d.money_totals:[d.money_totals||{}];
     const studentById=Object.fromEntries(students.map(x=>[x.student_id,x]));
     const roundById=Object.fromEntries(rounds.map(x=>[x.id,x]));
     const refundsByStudent=Object.fromEntries(students.map(st=>[st.student_id,refunds.filter(r=>r.student_id===st.student_id).reduce((sum,r)=>sum+Number(r.amount_minor||0),0)]));
     const obligationById=new Map(obligationRows.map(x=>[x.obligation.id,x]));
-    const studentRows=summary.map(x=>({
+    const studentRows=studentTotals.map(x=>({
      Student:x.name||studentById[x.student_id]?.name||'Student',
      'Student number':x.student_number||'',
      'Package fee (EGP)':Number(x.package_fee_minor||0)/100,
@@ -801,11 +807,93 @@ $('.content').querySelectorAll('[data-delete-round]').forEach(b=>b.onclick=async
     });
     const proofRows=proofs.map(p=>({Student:studentById[p.student_id]?.name||p.student_id,'Submitted at':p.submitted_at,'Claimed amount (EGP)':Number(p.claimed_amount_minor||0)/100,Status:p.status,'Review note':p.reviewer_note||'','Proof access':'Open proofs from the Payment Portal.'}));
     const refundRows=refunds.map(r=>({Student:studentById[r.student_id]?.name||studentById[r.student_id]?.student_number||r.student_id,'Amount (EGP)':Number(r.amount_minor||0)/100,Reason:r.reason||'','Recorded by':r.recorded_by_name||d.recorder_names?.[r.recorded_by]||'Unknown user','Refunded at':r.created_at}));
-    const moneyTotalsRows=moneyTotals.map(t=>({'Money in (EGP)':Number(t.money_in_minor||0)/100,'Money out (EGP)':Number(t.money_out_minor||0)/100,'Net collected (EGP)':Number(t.net_collected_minor||0)/100}));
-    const wb=XLSX.utils.book_new();
-    const addSheet=(rows,name)=>{const ws=XLSX.utils.json_to_sheet(rows);XLSX.utils.book_append_sheet(wb,ws,name);};
-    addSheet(studentRows,'Students');addSheet(obligationSheetRows,'Obligations');addSheet(paymentRows,'Payments');addSheet(refundRows,'Refunds');addSheet(proofRows,'Proofs');addSheet(moneyTotalsRows,'Money totals');
-    const bytes=XLSX.write(wb,{bookType:'xlsx',type:'array'});
+    const suppliedTotal=key=>moneyTotals.reduce((sum,row)=>sum+(row[key]===undefined?0:Number(row[key]||0)),0);
+    const fallbackMoneyIn=payments.filter(p=>p.status==='confirmed').reduce((sum,p)=>sum+Number(p.amount_minor||0),0);
+    const fallbackMoneyOut=payments.filter(p=>p.status==='reversal').reduce((sum,p)=>sum+Math.abs(Number(p.amount_minor||0)),0)+refunds.reduce((sum,r)=>sum+Number(r.amount_minor||0),0);
+    const hasMoneyTotals=moneyTotals.some(row=>row.money_in_minor!==undefined||row.money_out_minor!==undefined||row.net_collected_minor!==undefined);
+    const moneyInMinor=hasMoneyTotals?suppliedTotal('money_in_minor'):fallbackMoneyIn;
+    const moneyOutMinor=hasMoneyTotals?suppliedTotal('money_out_minor'):fallbackMoneyOut;
+    const netMinor=moneyTotals.some(row=>row.net_collected_minor!==undefined)?suppliedTotal('net_collected_minor'):moneyInMinor-moneyOutMinor;
+    const roundTotals=new Map();
+    for(const item of obligationRows){
+     const o=item.obligation;
+     if(!o.deposit_round_id)continue;
+     if(!roundTotals.has(o.deposit_round_id))roundTotals.set(o.deposit_round_id,{obligations:0,allocated:0,waived:0,outstanding:0,students:new Set()});
+     const total=roundTotals.get(o.deposit_round_id);
+     total.obligations+=Number(o.amount_minor||0);
+     total.allocated+=Number(item.allocated_minor||0);
+     total.waived+=Number(item.net_waived_minor||0);
+     total.outstanding+=Number(item.outstanding_minor||0);
+     total.students.add(o.student_id);
+    }
+    const summaryRows=[
+     {Section:'Totals',Item:'Money in','Money in (EGP)':moneyInMinor/100},
+     {Section:'Totals',Item:'Money out','Money out (EGP)':moneyOutMinor/100},
+     {Section:'Totals',Item:'Net','Net (EGP)':netMinor/100},
+     {Section:'Totals',Item:'Students count',Students:students.length},
+     ...rounds.map(round=>{
+      const total=roundTotals.get(round.id)||{obligations:0,allocated:0,waived:0,outstanding:0,students:new Set()};
+      return {Section:'Rounds',Item:round.name,'Obligations (EGP)':total.obligations/100,'Allocated (EGP)':total.allocated/100,'Waived (EGP)':total.waived/100,'Outstanding (EGP)':total.outstanding/100,Students:total.students.size,Details:[round.due_at?'Due '+String(round.due_at).slice(0,10):'',round.is_active===false?'Inactive':''].filter(Boolean).join(' · ')};
+     })
+    ];
+    const dateHeaders=new Set(['Date','Due date','Submitted at','Refunded at']);
+    const currencyFormat='#,##0.00';
+    const makeSheet=(name,headers,rows)=>{
+     const ws=wb.addWorksheet(name);
+     ws.columns=headers.map(header=>({header,key:header}));
+     const normalized=rows.map(row=>{
+      const result={};
+      for(const header of headers){
+       const value=row[header];
+       if(dateHeaders.has(header)&&value){
+        const parsed=value instanceof Date?value:new Date(value);
+        result[header]=Number.isNaN(parsed.getTime())?value:parsed;
+       }else result[header]=value??null;
+      }
+      return result;
+     });
+     ws.addRows(normalized);
+     ws.views=[{state:'frozen',ySplit:1,topLeftCell:'A2',activePane:'bottomLeft'}];
+     ws.autoFilter={from:{row:1,column:1},to:{row:Math.max(1,ws.rowCount),column:headers.length}};
+     const headerRow=ws.getRow(1);
+     headerRow.height=24;
+     headerRow.eachCell(cell=>{
+      cell.font={bold:true,color:{argb:'FFFFFFFF'}};
+      cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF17365D'}};
+      cell.alignment={vertical:'middle',wrapText:true};
+      cell.border={bottom:{style:'thin',color:{argb:'FF10243F'}}};
+     });
+     for(let rowNumber=2;rowNumber<=ws.rowCount;rowNumber++){
+      const row=ws.getRow(rowNumber);
+      row.eachCell(cell=>{
+       cell.alignment={vertical:'top',wrapText:true};
+       if(rowNumber%2===0)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFF1F5F9'}};
+      });
+     }
+     headers.forEach((header,index)=>{
+      const column=ws.getColumn(index+1);
+      const isDate=dateHeaders.has(header);
+      const isCurrency=/\(EGP\)$/.test(header);
+      if(isDate)column.numFmt='dd mmm yyyy';
+      else if(isCurrency)column.numFmt=currencyFormat;
+      else if(header==='Students')column.numFmt='#,##0';
+      let width=Math.max(12,header.length+2);
+      for(let rowNumber=2;rowNumber<=ws.rowCount;rowNumber++){
+       const value=ws.getCell(rowNumber,index+1).value;
+       const display=value instanceof Date?'00 mmm 0000':value===null||value===undefined?'':String(value);
+       width=Math.max(width,display.length+2);
+      }
+      column.width=Math.min(52,width);
+     });
+     return ws;
+    };
+    makeSheet('Summary',['Section','Item','Money in (EGP)','Money out (EGP)','Net (EGP)','Students','Obligations (EGP)','Allocated (EGP)','Waived (EGP)','Outstanding (EGP)','Details'],summaryRows);
+    makeSheet('Students',['Student','Student number','Package fee (EGP)','Total obligations (EGP)','Net paid (EGP)','Net collected (EGP)','Outstanding (EGP)','Available credit (EGP)'],studentRows);
+    makeSheet('Obligations',['Student','Student number','Deposit','Obligation','Type','Due date','Original amount (EGP)','Active waiver (EGP)','Net allocated (EGP)','Outstanding (EGP)'],obligationSheetRows);
+    makeSheet('Payments',['Date','Student','Amount (EGP)','Method','Status','Allocation targets','Recorded by'],paymentRows);
+    makeSheet('Refunds',['Student','Amount (EGP)','Reason','Recorded by','Refunded at'],refundRows);
+    makeSheet('Proofs',['Student','Submitted at','Claimed amount (EGP)','Status','Review note','Proof access'],proofRows);
+    const bytes=await wb.xlsx.writeBuffer();
     downloadBlob(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'cdls-prom-2027-finance.xlsx');
     toast('Reconciled finance workbook generated.');
    }catch(e){toast(e.message,'error');}

@@ -208,6 +208,21 @@ for (const [label, passed] of studentResetRequestChecks) {
 }
 
 
+
+const workbookChecks = [
+  ['finance workbook uses ExcelJS', source.includes("import('https://esm.sh/exceljs@4.4.0')") && !source.includes("import('https://esm.sh/xlsx@0.18.5')")],
+  ['workbook sheet order is Summary, Students, Obligations, Payments, Refunds, Proofs', ['Summary','Students','Obligations','Payments','Refunds','Proofs'].every((name,index)=>source.indexOf(`makeSheet('${name}'`)>=(index===0?0:source.indexOf(`makeSheet('${['Summary','Students','Obligations','Payments','Refunds','Proofs'][index-1]}'`))) )],
+  ['Students export retains its eight original columns in order', source.includes("makeSheet('Students',['Student','Student number','Package fee (EGP)','Total obligations (EGP)','Net paid (EGP)','Net collected (EGP)','Outstanding (EGP)','Available credit (EGP)'],studentRows)")],
+  ['all sheets freeze the header, filter used range and style alternating rows', source.includes("state:'frozen',ySplit:1") && source.includes('ws.autoFilter=') && source.includes('rowNumber%2===0')],
+  ['all sheets use dark white-text headers', source.includes("fgColor:{argb:'FF17365D'}") && source.includes("color:{argb:'FFFFFFFF'}")],
+  ['currency and date cells use Excel number formats', source.includes("column.numFmt='dd mmm yyyy'") && source.includes("column.numFmt=currencyFormat") && source.includes("const currencyFormat='#,##0.00'")],
+  ['summary includes money in, money out, net, student count and every round', source.includes("Item:'Money in'") && source.includes("Item:'Money out'") && source.includes("Item:'Net'") && source.includes("Item:'Students count'") && source.includes('...rounds.map(round=>')],
+  ['CSV and proof archive handlers remain present', source.includes("$('#export-csv')?.addEventListener") && source.includes("$('#export-proofs-zip')?.addEventListener")]
+];
+for (const [label, passed] of workbookChecks) {
+  if (!passed) failures.push(`Finance workbook regression: ${label}`);
+}
+
 if (failures.length) {
   console.error(failures.join('\n'));
   process.exit(1);
