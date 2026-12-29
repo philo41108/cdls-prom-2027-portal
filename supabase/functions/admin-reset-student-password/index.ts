@@ -80,19 +80,19 @@ Deno.serve(async (req: Request) => {
   if (!student) return json({ error: "No student record is linked to this account" }, 404);
 
   // Supabase Auth creates the actual expiring, single-use recovery token.
-  // generateLink does not send an email; the action link is handed to the admin.
+  // We share its hash in the portal URL fragment and redeem it only after an
+  // explicit button press. Link-preview crawlers cannot redeem URL fragments.
   const { data: generated, error: generateError } = await admin.auth.admin.generateLink({
     type: "recovery",
     email: target.email,
-    options: { redirectTo: PORTAL_ORIGIN },
   });
-  const actionLink = generated?.properties?.action_link;
-  if (generateError || !actionLink) {
+  const hashedToken = generated?.properties?.hashed_token;
+  if (generateError || !hashedToken) {
     console.error("admin-reset-student-password recovery link generation failed", {
       code: generateError?.code ?? null,
-      message: generateError?.message ?? "No action link returned",
+      message: generateError?.message ?? "No hashed recovery token returned",
     });
-    return json({ error: "Supabase could not generate a recovery link", detail: generateError?.message ?? "No action link returned" }, 502);
+    return json({ error: "Supabase could not generate a recovery link", detail: generateError?.message ?? "No hashed recovery token returned" }, 502);
   }
 
   // The existing forced-password-change gate keeps the student out of the portal
@@ -137,13 +137,19 @@ Deno.serve(async (req: Request) => {
     }, 500);
   }
 
-  // Never log or persist the bearer link/token. It is returned only to the
+  // The URL is only a portal wrapper. The bearer credential itself is the
+  // Supabase-generated hashed token, which verifyOtp will enforce as expiring
+  // and single-use. It is placed in the fragment so previews never redeem it.
+  const resetUrl = new URL(PORTAL_ORIGIN);
+  resetUrl.hash = "reset-password?" + new URLSearchParams({ token_hash: hashedToken }).toString();
+
+  // Never log or persist the bearer token. It is returned only to the
   // authenticated Super Admin who requested it.
   return json({
     success: true,
     user_id: userId,
     email: target.email,
-    action_link: actionLink,
+    reset_url: resetUrl.toString(),
     must_change_password: true,
   });
 });
