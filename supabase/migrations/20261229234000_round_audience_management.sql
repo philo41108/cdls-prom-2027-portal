@@ -48,6 +48,7 @@ declare
   v_student_id uuid;
   v_student_ids uuid[];
   v_scheduled bigint;
+  v_package_fee bigint;
 begin
   if p_name is null or length(trim(p_name))=0
      or p_amount_minor is null or p_amount_minor<=0
@@ -104,11 +105,9 @@ begin
              coalesce((select sum(o.amount_minor)
                        from public.obligations o
                        where o.student_id=s.id and o.obligation_type='instalment'),0)
-        into v_scheduled,v_scheduled
+        into v_package_fee,v_scheduled
       from public.students s where s.id=v_student_id;
-      if v_scheduled+p_amount_minor>(
-        select s.package_fee_minor from public.students s where s.id=v_student_id
-      ) then
+      if v_scheduled+p_amount_minor>v_package_fee then
         raise exception 'Round exceeds package fee for student %',v_student_id;
       end if;
     end loop;
@@ -148,29 +147,9 @@ begin
 end
 $function$;
 
--- Legacy calls keep the original signature and use the same all-student path.
-create or replace function public.create_deposit_round(
-  p_name text,
-  p_amount_minor bigint,
-  p_due_at date,
-  p_late_fee_minor bigint default 0,
-  p_description text default null,
-  p_sequence_no integer default null,
-  p_allow_over_package_fee boolean default false
-)
-returns uuid
-language plpgsql
-security definer
-set search_path to ''
-as $function$
-begin
-  return public.create_deposit_round(
-    p_name,p_amount_minor,p_due_at,p_late_fee_minor,p_description,
-    p_sequence_no,p_allow_over_package_fee,'all',null,
-    'Created through the legacy all-student round entry point'
-  );
-end
-$function$;
+-- Remove the legacy seven-argument overload so PostgREST has one unambiguous
+-- creation path. The portal now supplies audience and reason explicitly.
+drop function public.create_deposit_round(text,bigint,date,bigint,text,integer,boolean);
 
 create or replace function public.admin_update_deposit_round_audience(
   p_round_id uuid,
@@ -195,6 +174,7 @@ declare
   v_scheduled bigint;
   v_paid_before bigint;
   v_paid_after bigint;
+  v_affected_ids uuid[];
   v_removed_count integer:=0;
   v_released_minor bigint:=0;
   v_reallocated_minor bigint:=0;
@@ -242,9 +222,10 @@ begin
   v_added_ids:=array(select x from unnest(v_desired_ids) x where not x=any(v_current_ids) order by x);
   v_removed_ids:=array(select x from unnest(v_current_ids) x where not x=any(v_desired_ids) order by x);
 
+  v_affected_ids:=array(select distinct x from unnest(v_current_ids||v_desired_ids) x order by x);
   select coalesce(sum(p.amount_minor),0)::bigint into v_paid_before
   from public.payments p
-  where p.student_id=any(v_current_ids) and p.status::text in ('confirmed','reversal');
+  where p.student_id=any(v_affected_ids) and p.status::text in ('confirmed','reversal');
 
   v_before:=jsonb_build_object(
     'round',to_jsonb(v_round),'audience_mode',v_round.audience_mode,
@@ -307,8 +288,12 @@ begin
 
   select coalesce(sum(p.amount_minor),0)::bigint into v_paid_after
   from public.payments p
-  where p.student_id=any(v_current_ids||v_added_ids)
+  where p.student_id=any(v_affected_ids)
     and p.status::text in ('confirmed','reversal');
+
+  if v_paid_after is distinct from v_paid_before then
+    raise exception 'Round audience update unexpectedly changed paid totals';
+  end if;
 
   v_after:=jsonb_build_object(
     'audience_mode',p_audience_mode,'student_ids',to_jsonb(v_desired_ids),
@@ -341,8 +326,6 @@ $function$;
 
 revoke all on function public.create_deposit_round(text,bigint,date,bigint,text,integer,boolean,text,uuid[],text) from public,anon;
 grant execute on function public.create_deposit_round(text,bigint,date,bigint,text,integer,boolean,text,uuid[],text) to authenticated;
-revoke all on function public.create_deposit_round(text,bigint,date,bigint,text,integer,boolean) from public,anon;
-grant execute on function public.create_deposit_round(text,bigint,date,bigint,text,integer,boolean) to authenticated;
 revoke all on function public.admin_update_deposit_round_audience(uuid,text,uuid[],text) from public,anon;
 grant execute on function public.admin_update_deposit_round_audience(uuid,text,uuid[],text) to authenticated;
 
