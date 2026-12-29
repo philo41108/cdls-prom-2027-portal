@@ -101,7 +101,7 @@ async function studentData(id){
   for(const x of [o,p,a,w,proofs]) if(x.error) throw x.error;
   const obligations=o.data||[],ids=new Set(obligations.map(x=>x.id)),alloc=(a.data||[]).filter(x=>ids.has(x.obligation_id)),waivers=(w.data||[]).filter(x=>ids.has(x.obligation_id));
   const waiverIds=new Set(waivers.map(x=>x.id));
-  const {data:reinstatements,error:reinstatementError}=await supabase.from('obligation_waiver_reinstatements').select('*').in('waiver_id',[...waiverIds]);
+  const {data:reinstatements,error:reinstatementError}=waiverIds.size?await supabase.from('obligation_waiver_reinstatements').select('*').in('waiver_id',[...waiverIds]):{data:[],error:null};
   if(reinstatementError)throw reinstatementError;
   const reinstated=reinstatements||[];
   const outstanding=obligations.map(ob=>{
