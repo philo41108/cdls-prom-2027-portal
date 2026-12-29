@@ -126,9 +126,10 @@ const passwordResetChecks = [
   ['student is forced through the existing password-change gate', passwordResetFunction.includes('update({ must_change_password: true })') && source.includes("supabase.rpc('complete_password_change')")],
   ['link generation is recorded with actor and target in the audit log', passwordResetFunction.includes('action_key: "student_password_reset_link_generated"') && passwordResetFunction.includes('actor_user_id: actorId') && passwordResetFunction.includes('entity_id: userId')],
   ['audit data never stores the bearer reset link', !auditInsert.includes('action_link') && !auditInsert.includes('hashed_token')],
-  ['recovery link is returned only to the authenticated admin', passwordResetFunction.includes('action_link: actionLink') && passwordResetFunction.includes('SUPABASE_SERVICE_ROLE_KEY')],
+  ['recovery link is returned only to the authenticated admin', passwordResetFunction.includes('reset_url: resetUrl.toString()') && passwordResetFunction.includes('SUPABASE_SERVICE_ROLE_KEY')],
+  ['WhatsApp previews cannot redeem the token before student confirmation', passwordResetFunction.includes('properties?.hashed_token') && passwordResetFunction.includes('reset-password?') && source.includes("verifyOtp({token_hash:tokenHash,type:'recovery'})") && source.includes("if(recoveryToken){pendingRecoveryTokenHash=recoveryToken;recoveryLinkScreen();return;}")],
   ['only super admins see the profile reset-link action', source.includes("profile?.role==='super_admin'?'<button class=\"small-button\" id=\"reset-student-password\">Generate reset link</button>':''")],
-  ['admin profile action copies the generated link rather than a password', resetUi.includes('copyText:data.action_link') && resetUi.includes('Copy reset link') && !resetUi.includes('data.temporary_password')]
+  ['admin profile action copies the generated link rather than a password', resetUi.includes('copyText:data.reset_url') && resetUi.includes('Copy reset link') && !resetUi.includes('data.temporary_password')]
 ];
 for (const [label, passed] of passwordResetChecks) {
   if (!passed) failures.push(`Password reset regression: ${label}`);
