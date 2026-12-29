@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
 const app=await readFile('src/app.js','utf8');
-const migration=await readFile('supabase/migrations/20261229170000_edit_student_extra_charge_amount_wallet.sql','utf8');
+const migration=await readFile('supabase/migrations/20261229235000_edit_student_extra_charge_amount_wallet.sql','utf8');
 
 assert.match(migration,/public\.require_super_admin\(\)/,'only Super Admins may edit an extra charge');
 assert.match(migration,/v_target\.obligation_type\s*<>\s*'adjustment'/,'only adjustment obligations may be edited');
