@@ -7,7 +7,53 @@ const date = (v) => v ? new Date(v+'T00:00:00').toLocaleDateString('en-GB',{day:
 const esc = (v='') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const app = $('#app');
 let supabase, session, profile, student, activeTab='overview', currentStudentDetail=null, impersonation=null, permissionCache={}, studentMaintenanceEnabled=false, paymentIntent=null;
+let routeParams=new URLSearchParams();
 const paymentProofById=new Map();
+const ROUTE_TABS=new Set(['overview','payments','students','proofs','finance','accounts','settings','audit']);
+function canAccessTab(tab){
+ if(!ROUTE_TABS.has(tab)||!profile)return false;
+ if(tab==='overview')return true;
+ if(impersonation)return tab==='payments';
+ if(profile.role==='student')return tab==='payments';
+ if(tab==='students')return profile.role==='super_admin'||permissionCache.view_students===true;
+ if(tab==='proofs')return profile.role==='super_admin'||permissionCache.view_proofs===true;
+ if(tab==='finance')return profile.role==='super_admin'||['record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','view_financial_records'].some(k=>permissionCache[k]);
+ return ['accounts','settings','audit'].includes(tab)&&profile.role==='super_admin';
+}
+function readRoute(){
+ const raw=(window.location.hash||'').slice(1).replace(new RegExp('^/'),'');
+ const split=raw.indexOf('?');
+ const requested=(split<0?raw:raw.slice(0,split)).trim().toLowerCase();
+ routeParams=new URLSearchParams(split<0?'':raw.slice(split+1));
+ activeTab=ROUTE_TABS.has(requested)?requested:'overview';
+ paymentIntent=activeTab==='payments'?routeParams.get('obligation'):null;
+ currentStudentDetail=null;
+ return activeTab;
+}
+function routeHash(tab=activeTab,params=routeParams){const query=params.toString();return '#'+tab+(query?'?'+query:'');}
+function writeRoute({replace=false}={}){
+ const hash=routeHash();if(window.location.hash===hash)return false;
+ if(replace)history.replaceState(null,'',hash);else window.location.hash=hash;
+ return true;
+}
+function navigateRoute(tab,updates={},options={}){
+ const params=tab===activeTab?new URLSearchParams(routeParams):new URLSearchParams();
+ for(const [key,value] of Object.entries(updates)){if(value===null||value===undefined||value==='')params.delete(key);else params.set(key,String(value));}
+ activeTab=tab;routeParams=params;paymentIntent=tab==='payments'?params.get('obligation'):null;
+ const changed=writeRoute(options);if(!changed)loadTab();
+}
+function setRouteParam(key,value,{replace=true}={}){if(value===null||value===undefined||value==='')routeParams.delete(key);else routeParams.set(key,String(value));writeRoute({replace});}
+function restoreRoute(){
+ readRoute();
+ if(!canAccessTab(activeTab)){activeTab='overview';routeParams=new URLSearchParams();paymentIntent=null;writeRoute({replace:true});}
+ else if(activeTab!=='students')routeParams.delete('student');
+ if(activeTab!=='payments')routeParams.delete('obligation');
+ writeRoute({replace:true});
+}
+window.addEventListener('hashchange',()=>{
+ if(!profile||!session||profile.must_change_password)return;
+ restoreRoute();loadTab();
+});
 
 function toast(message, kind='ok') { const el=$('#toast'); if(!el) return; el.textContent=message; el.className=`toast show ${kind}`; setTimeout(()=>el.classList.remove('show'),3200); }
 function portalDialogRoot(){let root=$('#portal-dialog-root');if(!root){root=document.createElement('div');root.id='portal-dialog-root';document.body.appendChild(root);}return root;}
@@ -67,7 +113,7 @@ function renderNav(){
  }
  if(profile.role==='super_admin')items.push(['accounts','accounts','Account management'],['settings','settings','Permissions & settings'],['audit','audit','Audit log']);
  $('#nav').innerHTML=items.map(([id,ico,label])=>`<button class="nav-item ${activeTab===id?'active':''}" data-tab="${id}">${uiIcon(ico)}<span>${label}</span></button>`).join('');
- $('#nav').querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{activeTab=b.dataset.tab;loadTab();});
+ $('#nav').querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>navigateRoute(b.dataset.tab));
 }
 
 function loginScreen(message=''){
@@ -97,7 +143,7 @@ async function loadUser(){
     const {data:openSession}=await supabase.from('impersonation_sessions').select('id,student_id').eq('admin_user_id',profile.id).is('ended_at',null).order('started_at',{ascending:false}).limit(1).maybeSingle();
     if(openSession)impersonation={sessionId:openSession.id,studentId:openSession.student_id};
   }
-  await refreshPermissions();activeTab='overview';shell('');await loadTab();
+  await refreshPermissions();restoreRoute();shell('');await loadTab();
 }
 async function loadTab(){
   document.body.classList.remove('student-maintenance-mode');
@@ -204,8 +250,8 @@ async function studentOverview(){
  const d=await studentData(student.id);const scheduled=d.owed;
  $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">STUDENT ACCOUNT</span><h2>Welcome back, ${esc(profile.full_name.split(' ')[0])}.</h2><p>Here’s where your Prom 2027 account stands today.</p></div></div><div class="metrics-grid five-metrics">${metric('Total obligations',money(scheduled),'Instalments plus late fees')}${metric('Net paid',money(d.paid),'After reversals','green')}${metric('Outstanding',money(d.due),'Remaining on obligations')}${metric('Available credit',money(d.credit),'Unallocated payments','blue')}${metric('Package fee',money(student.package_fee_minor),'Total Prom package')}</div><div class="section-grid"><div class="panel"><div class="panel-head"><div><h3>Payment schedule</h3><p>Instalments and additional charges assigned to your account.</p></div><button class="text-button" data-go="payments">View history ${uiIcon('arrow-right')}</button></div>${d.obligations.length?`<div class="table-wrap"><table><thead><tr><th>Obligation</th><th>Due date</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>${orderedObligations(d.obligations).map(o=>`<tr class="${o.is_nested_fee?'nested-fee-row':''}"><td><b>${o.is_nested_fee?uiIcon('corner-down-right'):''}${esc(o.description)}</b><small>${esc(o.obligation_type.replace('_',' '))}${o.is_nested_fee?' · '+esc(o.parent_description):''}</small></td><td>${date(o.due_at)}</td><td>${money(o.amount_minor-o.waived)}</td><td><span class="tag ${o.remaining===0?'success':'pending'}">${o.remaining===0?'Paid':money(o.remaining)+' due'}</span></td><td>${Number(o.remaining)>0?`<button class="small-button" data-pay-obligation="${o.id}">Pay</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">No instalments have been scheduled yet.</div>'}</div><div class="panel side-panel"><div class="panel-head"><div><h3>Account summary</h3><p>Your current financial position.</p></div></div><div class="summary-line"><span>Total obligations</span><b>${money(scheduled)}</b></div><div class="summary-line"><span>Outstanding balance</span><b>${money(d.due)}</b></div><div class="summary-line"><span>Available credit</span><b>${money(d.credit)}</b></div><div class="summary-note">Each instalment and late fee is listed once. Payments settle obligations through their allocation rows; any remainder is available credit.</div></div></div><div class="panel recent-panel"><div class="panel-head"><div><h3>Recent payments</h3><p>Confirmed transactions only.</p></div></div>${paymentTable(d.payments.slice(0,5),d.proofs)}</div>`;
   bindPaymentProofButtons();
-  $('.content').querySelectorAll('[data-pay-obligation]').forEach(b=>b.onclick=()=>{paymentIntent=b.dataset.payObligation;activeTab='payments';loadTab();});
-  $('[data-go="payments"]')?.addEventListener('click',()=>{activeTab='payments';loadTab();});
+  $('.content').querySelectorAll('[data-pay-obligation]').forEach(b=>b.onclick=()=>navigateRoute('payments',{obligation:b.dataset.payObligation}));
+  $('[data-go="payments"]')?.addEventListener('click',()=>navigateRoute('payments',{obligation:null}));
 }
 function proofCell(payment,proofs=[]){
  const proof=proofs.find(x=>x.resulting_payment_id===payment.id);
@@ -297,20 +343,25 @@ function bindPaymentProofButtons(root=$('.content')){
 function paymentTable(rows,proofs=[]){return rows.length?`<div class="table-wrap"><table><thead><tr><th>Date</th><th>Reference</th><th>Method</th><th>Amount</th><th>Status</th><th>Proof</th></tr></thead><tbody>${rows.map(p=>`<tr><td>${date(p.payment_date)}</td><td>${esc(p.payment_reference||'—')}</td><td>${titleCase(p.payment_method)}</td><td>${money(p.amount_minor)}</td><td><span class="tag ${p.status==='confirmed'?'success':'muted'}">${titleCase(p.status)}</span></td><td>${proofCell(p,proofs)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">No payment transactions yet.</div>';}
 
 async function studentPayments(){const d=await studentData(student.id);const intent=d.obligations.find(o=>o.id===paymentIntent&&Number(o.remaining)>0);$('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">ACCOUNT ACTIVITY</span><h2>Payments & obligations</h2><p>A complete view of payments, scheduled instalments and submitted proofs.</p></div></div>${intent?`<div class="payment-intent panel"><div><span class="eyebrow">SELECTED OBLIGATION</span><h3>${esc(intent.description)}</h3><p>Due ${date(intent.due_at)} · Outstanding ${money(intent.remaining)}</p></div><button class="small-button" id="clear-payment-intent">Clear selection</button></div>`:'' }<div class="metrics-grid compact">${metric('Total obligations',money(d.owed),'Instalments plus late fees')}${metric('Total paid',money(d.paid),'Net of reversals','green')}${metric('Outstanding',money(d.due),'Unsettled obligations')}${metric('Available credit',money(d.credit),'Payments not allocated','blue')}</div><div class="panel"><div class="panel-head"><div><h3>Obligation ledger</h3><p>Each instalment and late fee is settled by its allocation rows.</p></div></div>${d.obligations.length?`<div class="table-wrap"><table><thead><tr><th>Obligation</th><th>Due date</th><th>Original</th><th>Allocated</th><th>Outstanding</th></tr></thead><tbody>${orderedObligations(d.obligations).map(o=>`<tr class="${o.is_nested_fee?'nested-fee-row':''}"><td><b>${o.is_nested_fee?uiIcon('corner-down-right'):''}${esc(o.description)}</b><small>${esc(o.obligation_type.replace('_',' '))}${o.is_nested_fee?' · '+esc(o.parent_description):''}</small></td><td>${date(o.due_at)}</td><td>${money(o.amount_minor-o.waived)}</td><td>${money(o.paid)}</td><td>${money(o.remaining)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">No obligations scheduled.</div>'}</div><div class="panel"><div class="panel-head"><div><h3>Payment history</h3><p>Transactions recorded against your account.</p></div></div>${paymentTable(d.payments,d.proofs)}</div><div class="panel"><div class="panel-head"><div><h3>Submitted payment proofs</h3><p>Proofs do not count as payments until approved.</p></div></div>${d.proofs.length?`<div class="table-wrap"><table><thead><tr><th>Submitted</th><th>Claimed amount</th><th>Status</th><th>Review note</th></tr></thead><tbody>${d.proofs.map(p=>`<tr><td>${new Date(p.submitted_at).toLocaleDateString()}</td><td>${money(p.claimed_amount_minor)}</td><td><span class="tag ${p.status==='approved'?'success':p.status==='rejected'?'danger':'pending'}">${titleCase(p.status)}</span></td><td>${esc(p.reviewer_note||'—')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">No payment proofs submitted.</div>'}</div>${proofUploadPanel(intent?.remaining||0)}`;
- bindPaymentProofButtons();$('#clear-payment-intent')?.addEventListener('click',()=>{paymentIntent=null;studentPayments();});attachProofUpload(false);}
+ bindPaymentProofButtons();$('#clear-payment-intent')?.addEventListener('click',()=>navigateRoute('payments',{obligation:null},{replace:true}));attachProofUpload(false);}
 async function adminOverview(){
  const [s,pf,pay,rounds]=await Promise.all([supabase.from('students').select('id,student_number,package_fee_minor,is_active'),supabase.from('payment_proofs').select('id,status,claimed_amount_minor'),supabase.from('payments').select('amount_minor,status'),supabase.from('deposit_rounds').select('id')]);
  for(const x of [s,pf,pay,rounds])if(x.error)throw x.error;
  const students=s.data||[], proofs=pf.data||[], payments=pay.data||[];const net=payments.reduce((a,p)=>a+Number(p.amount_minor),0);
  $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">COMMITTEE WORKSPACE</span><h2>Good ${new Date().getHours()<12?'morning':new Date().getHours()<18?'afternoon':'evening'}, ${esc(profile.full_name.split(' ')[0])}.</h2><p>Prom 2027 financial operations at a glance.</p></div><span class="student-tag">${profile.role==='super_admin'?'SUPER ADMIN':'COMMITTEE'}</span></div><div class="metrics-grid">${metric('Active students',permissionCache.view_students?students.filter(s=>s.is_active).length:'—','Student accounts')}${metric('Net payments',permissionCache.view_financial_records?money(net):'—','After reversals','green')}${metric('Pending proofs',permissionCache.view_proofs?proofs.filter(p=>p.status==='pending').length:'—','Awaiting review','blue')}${metric('Deposit rounds',rounds.data?.length||0,'Scheduled rounds')}</div><div class="section-grid"><div class="panel"><div class="panel-head"><div><h3>Review queue</h3><p>Payment proofs awaiting committee action.</p></div>${permissionCache.view_proofs||profile.role==='super_admin'?`<button class="text-button" data-go="proofs">Open queue ${uiIcon('arrow-right')}</button>`:''}</div><div class="queue-number">${permissionCache.view_proofs?proofs.filter(p=>p.status==='pending').length:'—'}<small>pending proofs</small></div><p class="muted-text">Approve or reject submitted proofs. An approval creates one confirmed payment and allocates it automatically.</p></div><div class="panel side-panel"><div class="panel-head"><div><h3>Quick links</h3><p>Common finance actions.</p></div></div>${permissionCache.view_students||profile.role==='super_admin'?`<button class="quick-link" data-go="students">${uiIcon('students')} <span>Student directory</span>${uiIcon('chevronRight')}</button>`:''}${permissionCache.view_proofs||profile.role==='super_admin'?`<button class="quick-link" data-go="proofs">${uiIcon('proofs')} <span>Payment proof review</span>${uiIcon('chevron-right')}</button>`:''}${profile.role==='super_admin'?`<button class="quick-link" data-go="accounts">${uiIcon('accounts')} <span>Account management</span>${uiIcon('chevron-right')}</button><button class="quick-link" data-go="settings">${uiIcon('settings')} <span>Committee permissions</span>${uiIcon('chevron-right')}</button>`:''}</div></div>`;
- $('.content').querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{activeTab=b.dataset.go;loadTab();});
+ $('.content').querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>navigateRoute(b.dataset.go));
  }
 async function studentsPage(){
  const {data:rows,error}=await supabase.rpc('admin_student_directory');if(error)throw error;
  const students=rows||[];
  $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">STUDENT DIRECTORY</span><h2>Students</h2><p>View student accounts and open their financial records.</p></div><span class="student-tag">${students.length} records</span></div><div class="panel"><div class="toolbar"><input id="student-search" class="search" placeholder="Search by name, email or student ID…"><span class="muted-text">${students.length} students</span></div><div class="table-wrap"><table class="student-directory-table"><thead><tr><th>Student</th><th>Package fee</th><th>Account</th><th></th></tr></thead><tbody id="student-rows">${students.map(s=>`<tr data-search="${esc([s.full_name,s.email,s.student_number].join(' ').toLowerCase())}"><td><b>${esc(s.full_name||'Not linked')}</b><small>${esc(s.student_number||s.email||'—')}</small></td><td>${money(s.package_fee_minor)}</td><td><span class="tag ${s.is_active&&s.profile_active?'success':'muted'}">${s.is_active&&s.profile_active?'Active':'Inactive'}</span></td><td><button class="small-button" data-detail="${s.student_id}">View profile</button></td></tr>`).join('')}</tbody></table></div></div><div id="student-detail"></div>`;
- $('#student-search').oninput=e=>$('#student-rows').querySelectorAll('tr').forEach(tr=>tr.hidden=!tr.dataset.search.includes(e.target.value.toLowerCase()));
- $('#student-rows').querySelectorAll('[data-detail]').forEach(b=>b.onclick=()=>studentDetail(b.dataset.detail,students));
+ const search=$('#student-search');search.value=routeParams.get('search')||'';
+ const applySearch=value=>$('#student-rows').querySelectorAll('tr').forEach(tr=>tr.hidden=!tr.dataset.search.includes(value.toLowerCase()));
+ applySearch(search.value);
+ search.oninput=e=>{applySearch(e.target.value);setRouteParam('search',e.target.value);};
+ $('#student-rows').querySelectorAll('[data-detail]').forEach(b=>b.onclick=()=>navigateRoute('students',{student:b.dataset.detail}));
+ const selectedId=routeParams.get('student');
+ if(selectedId){const selected=students.find(row=>row.student_id===selectedId);if(selected)await studentDetail(selectedId,students);else setRouteParam('student',null);}
 }
 async function studentDetail(id,rows){
  const s=rows.find(x=>x.student_id===id);currentStudentDetail=s;const detail=$('#student-detail');
@@ -332,7 +383,7 @@ async function studentDetail(id,rows){
  ${permissionCache.record_payments?`<h4>Extra charge for this student</h4><form id="extra-charge-form" class="inline-form"><div><label>Description</label><input id="extra-charge-description" required placeholder="e.g. Replacement uniform"></div><div><label>Amount (EGP)</label><input id="extra-charge-amount" type="number" min="0.01" step="0.01" required></div><div><label>Due date</label><input id="extra-charge-due" type="date" value="${new Date().toISOString().slice(0,10)}" required></div><div><label>Reason (audit)</label><input id="extra-charge-reason" required placeholder="Why this charge is being added"></div><button class="primary" type="submit">Add obligation</button></form>`:''}
  </div>`;
  bindPaymentProofButtons(detail);
-  $('#close-detail').onclick=()=>detail.innerHTML='';
+  $('#close-detail').onclick=()=>{currentStudentDetail=null;detail.innerHTML='';setRouteParam('student',null);};
  $('#open-as-student').onclick=()=>startImpersonation(id);
  $('#toggle-student-active')?.addEventListener('click',async()=>{const active=!(st.is_active&&st.account_active);const choice=await showPortalDialog({title:active?'Reactivate student account':'Deactivate student account',description:active?`Reactivate ${st.full_name}? All existing records remain unchanged.`:`Deactivate ${st.full_name}? The account becomes inaccessible, but all financial, proof and audit records are retained.`,fields:[],submitLabel:active?'Reactivate':'Deactivate',danger:!active});if(choice===null)return;const {error}=await supabase.rpc('set_student_account_status',{p_student_id:id,p_is_active:active,p_reason:active?'Reactivated from student profile':'Deactivated from student profile'});if(error){toast(error.message,'error');return;}toast('Student account status updated.');await studentsPage();});
  $('#delete-student-permanently')?.addEventListener('click',async()=>{const confirm=await showPortalDialog({title:`Permanently delete ${st.full_name}?`,description:`This permanently removes ${st.full_name} and all attached records. Payment records, allocations, reversals, waivers and proof records go with them and cannot be recovered. Proof files and the login account are removed after the database deletion commits. If external cleanup fails, the account stays deleted from the portal and a retry job is recorded in the audit log.`,fields:[{name:'confirm_name',label:`Type ${st.full_name} to confirm`,type:'text',required:true}],submitLabel:'Delete permanently',danger:true});if(confirm===null)return;if(confirm.confirm_name.trim()!==st.full_name){toast('The typed name does not match. Nothing was deleted.','error');return;}const {data,error}=await supabase.functions.invoke('admin-delete-student',{body:{student_id:id,confirm_name:confirm.confirm_name.trim()}});if(error||data?.error){toast(data?.error||error?.message||'Permanent deletion failed. The account was not deleted unless the database phase committed.', 'error');return;}if(data.status==='pending'){await showPortalMessage({title:'Student deleted; cleanup needs attention',content:`<p>${esc(st.full_name)} is no longer in the portal. External cleanup remains pending.</p><p>Audit job: ${esc(data.audit_id)}</p><p>${esc(data.error||'Retry from the Audit log.')}</p>`});}else{toast('Student and attached records permanently deleted.');}await studentsPage();});
@@ -389,12 +440,12 @@ async function studentDetail(id,rows){
 async function startImpersonation(studentId){
  const {data:sessionId,error}=await supabase.rpc('start_student_impersonation',{p_student_id:studentId});
  if(error){toast(error.message,'error');return;}
- impersonation={sessionId,studentId};activeTab='overview';await loadTab();
+ impersonation={sessionId,studentId};navigateRoute('overview',{}, {replace:true});
 }
 async function stopImpersonation(){
  if(!impersonation)return;const {error}=await supabase.rpc('end_student_impersonation',{p_session_id:impersonation.sessionId});
  if(error){toast(error.message,'error');return;}
- impersonation=null;activeTab='students';toast('Exited student view.');await loadTab();
+ impersonation=null;toast('Exited student view.');navigateRoute('students');
 }
 function proofUploadPanel(prefillMinor=0){return `<div class="panel"><div class="panel-head"><div><h3>Submit a payment proof</h3><p>Upload a receipt or transfer confirmation. It will remain pending until the committee reviews it.</p></div></div><form id="proof-upload-form" class="proof-form"><div class="proof-fields"><div><label>Amount paid (EGP)</label><input id="proof-amount" type="number" min="0.01" step="0.01" placeholder="e.g. 1500" value="${prefillMinor>0?(prefillMinor/100).toFixed(2):''}" required></div><div><label>Receipt / screenshot</label><input id="proof-file" type="file" accept="image/*,application/pdf" required></div></div><label>Note (optional)</label><input id="proof-student-note" placeholder="Transfer reference or extra details"><button class="primary" type="submit">Submit proof ${uiIcon('arrow-right')}</button><p class="muted-text">Accepted: image or PDF, up to 10 MB.</p></form></div>`;}
 function attachProofUpload(asAdmin){
@@ -406,7 +457,7 @@ function attachProofUpload(asAdmin){
  if(uploadError){toast(uploadError.message,'error');btn.disabled=false;btn.textContent='Submit proof';return;}
  const rpc=asAdmin?'admin_submit_payment_proof':'submit_payment_proof';const args=asAdmin?{p_claimed_amount_minor:Math.round(amount*100),p_storage_path:path,p_student_note:$('#proof-student-note').value||null}:{p_claimed_amount_minor:Math.round(amount*100),p_storage_path:path,p_student_note:$('#proof-student-note').value||null};
  const {error}=await supabase.rpc(rpc,args);if(error){await supabase.storage.from('payment-proofs').remove([path]);toast(error.message,'error');btn.disabled=false;btn.textContent='Submit proof';return;}
- toast('Payment proof submitted for review.');if(asAdmin){await loadTab();}else{activeTab='payments';await loadTab();}
+ toast('Payment proof submitted for review.');if(asAdmin){await loadTab();}else{navigateRoute('payments');}
  };
 }
 async function impersonatedStudentTab(){
@@ -418,7 +469,7 @@ async function impersonatedStudentTab(){
  const paymentsPage=`<div class="welcome-row"><div><span class="eyebrow">STUDENT ACCOUNT · ADMIN VIEW</span><h2>Payments & obligations</h2><p>Student-facing payment history and proof submission.</p></div></div><div class="metrics-grid compact">${metric('Total paid',money(d.confirmed_paid_minor),'Confirmed payments','green')}${metric('Outstanding',money(due),'Scheduled obligations')}${metric('Available credit',money(d.available_credit_minor),'Unallocated amount','blue')}</div><div class="panel"><div class="panel-head"><div><h3>Payment history</h3><p>Confirmed transactions only.</p></div></div>${paymentTable(payments,proofs)}</div><div class="panel"><div class="panel-head"><div><h3>Submitted payment proofs</h3><p>Proofs do not count as payments until approved.</p></div></div>${proofs.length?`<div class="table-wrap"><table><thead><tr><th>Submitted</th><th>Claimed amount</th><th>Status</th><th>Review note</th></tr></thead><tbody>${proofs.map(p=>`<tr><td>${new Date(p.submitted_at).toLocaleDateString()}</td><td>${money(p.claimed_amount_minor)}</td><td><span class="tag ${p.status==='approved'?'success':p.status==='rejected'?'danger':'pending'}">${titleCase(p.status)}</span></td><td>${esc(p.reviewer_note||'—')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">No payment proofs submitted.</div>'}</div>${proofUploadPanel()}`;
  $('.content').innerHTML=banner+(activeTab==='payments'?paymentsPage:overview);
  $('#exit-student-view').onclick=stopImpersonation;
- $('#imp-go-payments')?.addEventListener('click',()=>{activeTab='payments';loadTab();});
+ $('#imp-go-payments')?.addEventListener('click',()=>navigateRoute('payments'));
  if(activeTab==='payments'){bindPaymentProofButtons();attachProofUpload(true);}
 }
 
@@ -450,7 +501,10 @@ async function proofsPage(){
   return proof;
  });
  $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">PAYMENT REVIEW</span><h2>Payment proofs</h2><p>Verify submitted proof before it becomes a confirmed payment.</p></div><span class="student-tag">${enriched.filter(p=>p.status==='pending').length} pending</span></div><div class="panel"><div class="toolbar"><select id="proof-filter" class="select"><option value="all">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></div><div class="table-wrap"><table><thead><tr><th>Student</th><th>Submitted</th><th>Claimed amount</th><th>Status</th><th>Action</th></tr></thead><tbody id="proof-rows">${enriched.map(p=>`<tr data-status="${p.status}"><td><b>${esc(p.student_name)}</b><small>${esc(p.student_number||'')}</small></td><td>${new Date(p.submitted_at).toLocaleString()}</td><td>${money(p.claimed_amount_minor)}</td><td><span class="tag ${p.status==='approved'?'success':p.status==='rejected'?'danger':'pending'}">${titleCase(p.status)}</span></td><td><div class="proof-actions"><button class="small-button" type="button" data-open-proof="${p.id}">View</button><button class="small-button" type="button" data-download-proof="${p.id}">Download</button>${p.status==='pending'&&(permissionCache.approve_proofs||permissionCache.reject_proofs)?`<button class="small-button" data-review="${p.id}">Review</button>`:''}</div></td></tr>`).join('')}</tbody></table></div></div><div id="proof-modal"></div>`;
- $('#proof-filter').onchange=e=>$('#proof-rows').querySelectorAll('tr').forEach(tr=>tr.hidden=e.target.value!=='all'&&tr.dataset.status!==e.target.value);
+ const proofFilter=$('#proof-filter');proofFilter.value=['all','pending','approved','rejected'].includes(routeParams.get('status'))?routeParams.get('status'):'all';
+ const applyProofFilter=value=>$('#proof-rows').querySelectorAll('tr').forEach(tr=>tr.hidden=value!=='all'&&tr.dataset.status!==value);
+ applyProofFilter(proofFilter.value);
+ $('#proof-filter').onchange=e=>{applyProofFilter(e.target.value);setRouteParam('status',e.target.value==='all'?null:e.target.value,{replace:false});};
  $('#proof-rows').querySelectorAll('[data-review]').forEach(b=>b.onclick=()=>reviewProof(enriched.find(p=>p.id===b.dataset.review)));
  bindPaymentProofButtons();
 }
@@ -672,7 +726,7 @@ $('.content').querySelectorAll('[data-delete-round]').forEach(b=>b.onclick=async
 }
 
 async function settingsPage(){
- if(impersonation){toast('Committee settings are unavailable while viewing as a student.','error');activeTab='overview';await loadTab();return;}
+ if(impersonation){toast('Committee settings are unavailable while viewing as a student.','error');navigateRoute('overview');return;}
  const [perms,role,accounts,userOverrides,maintenance]=await Promise.all([
   supabase.from('permission_catalog').select('*').order('permission_key'),
   supabase.from('role_permissions').select('*').eq('role','committee_member'),
