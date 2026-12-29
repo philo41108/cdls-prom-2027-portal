@@ -213,12 +213,80 @@ function proofCell(payment,proofs=[]){
  paymentProofById.set(proof.id,proof);
  return `<span class="proof-actions"><button class="text-button" type="button" data-open-proof="${proof.id}">View</button><button class="text-button" type="button" data-download-proof="${proof.id}">Download</button></span>`;
 }
+function paymentProofFilename(proof){
+ const student=(proof.student_name||proof.student_number||'student').trim();
+ const context=(proof.context_label||'payment-proof').trim();
+ const day=(proof.submitted_at||proof.payment_date||new Date().toISOString()).slice(0,10);
+ const leaf=(proof.storage_path||'').split('/').pop(),dot=leaf.lastIndexOf('.');
+ const rawExt=dot>0?leaf.slice(dot+1).toLowerCase():'';
+ const ext=/^[a-z0-9]{2,5}$/.test(rawExt)?rawExt:'file';
+ const clean=value=>value.normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,60)||'proof';
+ return `${clean(student)}-${clean(context)}-${day}.${ext}`;
+}
+async function fetchPaymentProofBlob(proof){
+ const {data,error}=await supabase.storage.from(proof.storage_bucket||'payment-proofs').createSignedUrl(proof.storage_path,300);
+ if(error||!data?.signedUrl)throw new Error(error?.message||'Could not create a secure proof link.');
+ const response=await fetch(data.signedUrl);
+ if(!response.ok)throw new Error(`The uploaded file could not be loaded (HTTP ${response.status}).`);
+ return await response.blob();
+}
+function closePaymentProofViewer(){
+ const root=$('#payment-proof-viewer-root');if(!root)return;
+ if(root._onKey)document.removeEventListener('keydown',root._onKey);
+ if(root._objectUrl)URL.revokeObjectURL(root._objectUrl);
+ if(root._previousOverflow!==undefined)document.body.style.overflow=root._previousOverflow;
+ root.innerHTML='';root.remove();
+}
 async function openPaymentProof(id,download=false){
  const proof=paymentProofById.get(id);if(!proof){toast('The proof record is not available.','error');return;}
- const tab=window.open('about:blank','_blank');
- const {data,error}=await supabase.storage.from(proof.storage_bucket||'payment-proofs').createSignedUrl(proof.storage_path,300,{download:download?true:false});
- if(error||!data?.signedUrl){if(tab)tab.close();toast(error?.message||'Could not create a secure proof link.','error');return;}
- if(tab)tab.location.href=data.signedUrl;else toast('Your browser blocked the new tab. Allow pop-ups and try again.','error');
+ const filename=paymentProofFilename(proof);
+ if(download){
+  const button=[...document.querySelectorAll('[data-download-proof]')].find(el=>el.dataset.downloadProof===id);
+  if(button){button.disabled=true;button.textContent='Downloading…';}
+  try{
+   const blob=await fetchPaymentProofBlob(proof),url=URL.createObjectURL(blob),anchor=document.createElement('a');
+   anchor.href=url;anchor.download=filename;document.body.appendChild(anchor);anchor.click();anchor.remove();
+   setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch(error){toast(error.message||'Could not download this proof.','error');}
+  finally{if(button){button.disabled=false;button.textContent='Download';}}
+  return;
+ }
+ closePaymentProofViewer();
+ const root=document.createElement('div');root.id='payment-proof-viewer-root';
+ root.className='payment-proof-viewer-root';root.dataset.proofId=id;
+ root._previousOverflow=document.body.style.overflow;document.body.style.overflow='hidden';
+ root.innerHTML=`<div class="proof-viewer-backdrop" data-proof-viewer-backdrop><section class="proof-viewer-dialog" role="dialog" aria-modal="true" aria-label="Payment proof"><header class="proof-viewer-header"><div><span class="eyebrow">PAYMENT PROOF</span><h3>${esc(filename)}</h3></div><div class="proof-viewer-actions"><button class="small-button" type="button" data-proof-viewer-download>Download</button><button class="close-detail" type="button" data-proof-viewer-close aria-label="Close">${uiIcon('close')}</button></div></header><div class="proof-viewer-body" data-proof-viewer-body><div class="proof-viewer-loading">Loading uploaded proof…</div></div></section></div>`;
+ document.body.appendChild(root);
+ const close=()=>closePaymentProofViewer();
+ const onKey=e=>{if(e.key==='Escape'&&$('#payment-proof-viewer-root')===root)close();};
+ root._onKey=onKey;document.addEventListener('keydown',onKey);
+ root.querySelector('[data-proof-viewer-close]').onclick=close;
+ root.querySelector('[data-proof-viewer-backdrop]').onclick=e=>{if(e.target===e.currentTarget)close();};
+ root.querySelector('[data-proof-viewer-download]').onclick=()=>openPaymentProof(id,true);
+ try{
+  const blob=await fetchPaymentProofBlob(proof);
+  if($('#payment-proof-viewer-root')!==root)return;
+  const objectUrl=URL.createObjectURL(blob);root._objectUrl=objectUrl;
+  const leaf=(proof.storage_path||'').split('/').pop(),dot=leaf.lastIndexOf('.');
+  const ext=dot>0?leaf.slice(dot+1).toLowerCase():'';
+  const inferredType=/^(png|jpe?g|gif|webp|bmp|avif)$/i.test(ext)?'image/'+(ext==='jpg'?'jpeg':ext):ext==='pdf'?'application/pdf':'';
+  const type=blob.type&&blob.type!=='application/octet-stream'?blob.type:inferredType;
+  const body=root.querySelector('[data-proof-viewer-body]');
+  if(type.startsWith('image/')){
+   const img=document.createElement('img');img.className='proof-viewer-image';img.alt='Uploaded payment proof';img.src=objectUrl;
+   img.onerror=()=>{body.innerHTML='<div class="notice warning">The uploaded image could not be displayed. The proof row is still available; try downloading the file.</div>';};
+   body.replaceChildren(img);
+  }else if(type==='application/pdf'||ext==='pdf'){
+   const frame=document.createElement('iframe');frame.className='proof-viewer-pdf';frame.title='Uploaded payment proof PDF';frame.src=objectUrl;
+   body.replaceChildren(frame);
+  }else{
+   body.innerHTML='<div class="proof-viewer-unavailable"><h4>Preview is not available for this file type.</h4><p>You can still download the uploaded proof.</p><button class="primary" type="button" data-proof-viewer-download-body>Download file</button></div>';
+   body.querySelector('[data-proof-viewer-download-body]').onclick=()=>openPaymentProof(id,true);
+  }
+ }catch(error){
+  if($('#payment-proof-viewer-root')!==root)return;
+  root.querySelector('[data-proof-viewer-body]').innerHTML=`<div class="notice warning proof-viewer-error"><b>Could not load this proof.</b><p>${esc(error.message||'The uploaded file is unavailable right now.')}</p><p>The proof record has not been changed. Close this window to return to the same filtered list.</p></div>`;
+ }
 }
 function bindPaymentProofButtons(root=$('.content')){
  root?.querySelectorAll('[data-open-proof]').forEach(b=>b.onclick=()=>openPaymentProof(b.dataset.openProof,false));
@@ -325,14 +393,40 @@ async function impersonatedStudentTab(){
 
 async function proofsPage(){
  const {data:proofs,error}=await supabase.from('payment_proofs').select('*').order('submitted_at',{ascending:false});if(error)throw error;
- const {data:directory}=await supabase.rpc('admin_student_directory');const map={};(directory||[]).forEach(s=>map[s.student_id]=s);
- $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">PAYMENT REVIEW</span><h2>Payment proofs</h2><p>Verify submitted proof before it becomes a confirmed payment.</p></div><span class="student-tag">${proofs.filter(p=>p.status==='pending').length} pending</span></div><div class="panel"><div class="toolbar"><select id="proof-filter" class="select"><option value="all">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></div><div class="table-wrap"><table><thead><tr><th>Student</th><th>Submitted</th><th>Claimed amount</th><th>Status</th><th>Action</th></tr></thead><tbody id="proof-rows">${proofs.map(p=>`<tr data-status="${p.status}"><td><b>${esc(map[p.student_id]?.full_name||map[p.student_id]?.student_number||'Student')}</b></td><td>${new Date(p.submitted_at).toLocaleString()}</td><td>${money(p.claimed_amount_minor)}</td><td><span class="tag ${p.status==='approved'?'success':p.status==='rejected'?'danger':'pending'}">${titleCase(p.status)}</span></td><td>${p.status==='pending'&&(permissionCache.approve_proofs||permissionCache.reject_proofs)?`<button class="small-button" data-review="${p.id}">Review</button>`:'—'}</td></tr>`).join('')}</tbody></table></div></div><div id="proof-modal"></div>`;
+ const {data:directory}=await supabase.rpc('admin_student_directory');const map={};(directory||[]).forEach(st=>map[st.student_id]=st);
+ // Optional reconciliation context enriches filenames with the round/obligation
+ // when an approved proof has already produced an allocated payment.
+ const [paymentsResult,allocationsResult,obligationsResult,roundsResult]=await Promise.all([
+  supabase.from('payments').select('id,student_id,payment_date'),
+  supabase.from('payment_allocations').select('payment_id,obligation_id'),
+  supabase.from('obligations').select('id,student_id,deposit_round_id,obligation_type,description,parent_obligation_id'),
+  supabase.from('deposit_rounds').select('id,name')
+ ]);
+ const paymentsById=Object.fromEntries((paymentsResult.data||[]).map(p=>[p.id,p]));
+ const obligationsById=Object.fromEntries((obligationsResult.data||[]).map(o=>[o.id,o]));
+ const roundsById=Object.fromEntries((roundsResult.data||[]).map(r=>[r.id,r]));
+ const allocationsByPayment=new Map();
+ (allocationsResult.data||[]).forEach(a=>{if(!allocationsByPayment.has(a.payment_id))allocationsByPayment.set(a.payment_id,[]);allocationsByPayment.get(a.payment_id).push(a);});
+ paymentProofById.clear();
+ const enriched=(proofs||[]).map(p=>{
+  const targets=(allocationsByPayment.get(p.resulting_payment_id)||[]).map(a=>obligationsById[a.obligation_id]).filter(Boolean);
+  const target=targets.find(o=>o.obligation_type==='late_fee')||targets[0];
+  const round=target?.deposit_round_id?roundsById[target.deposit_round_id]:null;
+  const context=target?.obligation_type==='late_fee'?'Late fee · '+(target.description||'Fee'):round?.name||target?.description||'Payment proof';
+  const studentInfo=map[p.student_id]||{};
+  const proof={...p,student_name:studentInfo.full_name||studentInfo.student_number||'Student',student_number:studentInfo.student_number||'',context_label:context};
+  paymentProofById.set(proof.id,proof);
+  return proof;
+ });
+ $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">PAYMENT REVIEW</span><h2>Payment proofs</h2><p>Verify submitted proof before it becomes a confirmed payment.</p></div><span class="student-tag">${enriched.filter(p=>p.status==='pending').length} pending</span></div><div class="panel"><div class="toolbar"><select id="proof-filter" class="select"><option value="all">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></div><div class="table-wrap"><table><thead><tr><th>Student</th><th>Submitted</th><th>Claimed amount</th><th>Status</th><th>Action</th></tr></thead><tbody id="proof-rows">${enriched.map(p=>`<tr data-status="${p.status}"><td><b>${esc(p.student_name)}</b><small>${esc(p.student_number||'')}</small></td><td>${new Date(p.submitted_at).toLocaleString()}</td><td>${money(p.claimed_amount_minor)}</td><td><span class="tag ${p.status==='approved'?'success':p.status==='rejected'?'danger':'pending'}">${titleCase(p.status)}</span></td><td><div class="proof-actions"><button class="small-button" type="button" data-open-proof="${p.id}">View</button><button class="small-button" type="button" data-download-proof="${p.id}">Download</button>${p.status==='pending'&&(permissionCache.approve_proofs||permissionCache.reject_proofs)?`<button class="small-button" data-review="${p.id}">Review</button>`:''}</div></td></tr>`).join('')}</tbody></table></div></div><div id="proof-modal"></div>`;
  $('#proof-filter').onchange=e=>$('#proof-rows').querySelectorAll('tr').forEach(tr=>tr.hidden=e.target.value!=='all'&&tr.dataset.status!==e.target.value);
- $('#proof-rows').querySelectorAll('[data-review]').forEach(b=>b.onclick=()=>reviewProof(proofs.find(p=>p.id===b.dataset.review)));
+ $('#proof-rows').querySelectorAll('[data-review]').forEach(b=>b.onclick=()=>reviewProof(enriched.find(p=>p.id===b.dataset.review)));
+ bindPaymentProofButtons();
 }
 async function reviewProof(p){
- const {data:urls,error}=await supabase.storage.from('payment-proofs').createSignedUrl(p.storage_path,300);const modal=$('#proof-modal');
- modal.innerHTML=`<div class="modal-backdrop"><div class="modal"><div class="panel-head"><div><span class="eyebrow">PROOF REVIEW</span><h3>Review submitted payment</h3></div><button class="close-detail" id="modal-close">✕</button></div><div class="review-amount">${money(p.claimed_amount_minor)}</div><p class="muted-text">Submitted ${new Date(p.submitted_at).toLocaleString()}</p>${p.student_note?`<div class="note-box">${esc(p.student_note)}</div>`:''}${error?`<div class="notice warning">Could not load proof image: ${esc(error.message)}</div>`:`<a class="proof-link" href="${esc(urls.signedUrl)}" target="_blank" rel="noopener">Open uploaded proof ${uiIcon('externalLink')}</a>`}<label>Payment method</label><select id="review-method" class="select"><option value="instapay">Instapay</option><option value="bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select><label>Payment date</label><input id="review-date" type="date" value="${new Date().toISOString().slice(0,10)}"><label>Reference / reviewer note</label><input id="review-note" placeholder="Optional reference or note"><div class="modal-actions">${permissionCache.reject_proofs?'<button class="danger-button" id="reject-proof">Reject proof</button>':''}${permissionCache.approve_proofs?'<button class="primary" id="approve-proof">Approve & record payment</button>':''}</div></div></div>`;
+ const modal=$('#proof-modal');
+ modal.innerHTML=`<div class="modal-backdrop"><div class="modal"><div class="panel-head"><div><span class="eyebrow">PROOF REVIEW</span><h3>Review submitted payment</h3></div><button class="close-detail" id="modal-close">✕</button></div><div class="review-amount">${money(p.claimed_amount_minor)}</div><p class="muted-text">Submitted ${new Date(p.submitted_at).toLocaleString()}</p>${p.student_note?`<div class="note-box">${esc(p.student_note)}</div>`:''}<div class="proof-actions"><button class="small-button" type="button" data-open-proof="${p.id}">View uploaded proof</button><button class="small-button" type="button" data-download-proof="${p.id}">Download proof</button></div><label>Payment method</label><select id="review-method" class="select"><option value="instapay">Instapay</option><option value="bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select><label>Payment date</label><input id="review-date" type="date" value="${new Date().toISOString().slice(0,10)}"><label>Reference / reviewer note</label><input id="review-note" placeholder="Optional reference or note"><div class="modal-actions">${permissionCache.reject_proofs?'<button class="danger-button" id="reject-proof">Reject proof</button>':''}${permissionCache.approve_proofs?'<button class="primary" id="approve-proof">Approve & record payment</button>':''}</div></div></div>`;
+ bindPaymentProofButtons(modal);
  $('#modal-close').onclick=()=>modal.innerHTML='';
  $('#approve-proof')?.addEventListener('click',async()=>{const b=$('#approve-proof');b.disabled=true;b.textContent='Approving…';const {error}=await supabase.rpc('approve_payment_proof',{p_proof_id:p.id,p_payment_method:$('#review-method').value,p_payment_date:$('#review-date').value,p_payment_reference:$('#review-note').value||null,p_reviewer_note:null});if(error){toast(error.message,'error');b.disabled=false;b.textContent='Approve & record payment';return;}toast('Proof approved and payment recorded.');await proofsPage();});
  $('#reject-proof')?.addEventListener('click',async()=>{const v=await showPortalDialog({title:'Reject payment proof',description:'A reason is required and will be recorded in the audit log.',fields:[{name:'reason',label:'Reason for rejection'}],submitLabel:'Reject proof',danger:true});if(!v)return;const {error}=await supabase.rpc('reject_payment_proof',{p_proof_id:p.id,p_reason:v.reason.trim()});if(error){toast(error.message,'error');return;}toast('Proof rejected.');await proofsPage();});
