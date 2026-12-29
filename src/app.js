@@ -7,7 +7,24 @@ const money = (minor=0) => new Intl.NumberFormat('en-EG',{style:'currency',curre
 const date = (v) => v ? new Date(v+'T00:00:00').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}) : '—';
 const localDateInputValue=()=>{const now=new Date();return `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;};
 const esc = (v='') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
 const app = $('#app');
+function updateTableScrollCue(wrap){
+ const hasMore=wrap.scrollWidth>wrap.clientWidth+1&&wrap.scrollLeft+wrap.clientWidth<wrap.scrollWidth-1;
+ wrap.classList.toggle('has-more-right',hasMore);
+}
+function refreshTableScrollCues(){
+ app.querySelectorAll('.content .table-wrap').forEach(updateTableScrollCue);
+}
+app.addEventListener('scroll',event=>{
+ const wrap=event.target;
+ if(wrap instanceof HTMLElement&&wrap.matches('.content .table-wrap'))updateTableScrollCue(wrap);
+},true);
+if(typeof MutationObserver!=='undefined'){
+ new MutationObserver(refreshTableScrollCues).observe(app,{childList:true,subtree:true});
+}
+window.addEventListener('resize',refreshTableScrollCues);
+
 let supabase, session, profile, student, activeTab='overview', currentStudentDetail=null, impersonation=null, permissionCache={}, studentMaintenanceEnabled=false, paymentIntent=null;
 let routeParams=new URLSearchParams(),pendingRecoveryTokenHash=null;
 const paymentProofById=new Map();
