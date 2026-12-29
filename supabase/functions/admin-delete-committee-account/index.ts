@@ -1,12 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 import { deleteAuthAndRecover } from "../_shared/committee-deletion-workflow.js";
-const allowedOrigins=new Set(["https://cdls-prom-2027-portal.pages.dev","https://cdls-prom-2027-portal-live.vercel.app"]);
-const corsHeadersFor=(origin:string|null)=>({...(origin&&allowedOrigins.has(origin)?{"Access-Control-Allow-Origin":origin}:{}),"Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS","Vary":"Origin"});
+const corsHeaders={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS"};
+const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{...corsHeaders,"Content-Type":"application/json"}});
 Deno.serve(async(req:Request)=>{
- const origin=req.headers.get("Origin");
- const corsHeaders=corsHeadersFor(origin);
- const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{...corsHeaders,"Content-Type":"application/json"}});
- if(origin&&!allowedOrigins.has(origin))return json({error:"Origin not allowed"},403);
  if(req.method==="OPTIONS")return new Response("ok",{headers:corsHeaders});
  if(req.method!=="POST")return json({error:"Method not allowed"},405);
  const authorization=req.headers.get("Authorization")??"",token=authorization.startsWith("Bearer ")?authorization.slice(7):"";
