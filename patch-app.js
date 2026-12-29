@@ -63,22 +63,7 @@ let css=fs.readFileSync(cssPath,'utf8');
 const mobileFix='\n@media(max-width:700px){.login-wrap{grid-template-columns:1fr;min-height:100svh}.login-card{width:min(420px,calc(100% - 36px));padding:34px 0}.login-brand{padding-bottom:42px}.login-aside{display:none}.content{overflow-x:hidden}.panel{padding:16px}.table-wrap{max-width:100%}.metrics-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metric{padding:15px 13px}.metric strong{font-size:19px}.section-grid{grid-template-columns:minmax(0,1fr)}}\n';
 if(!css.includes('.login-wrap{grid-template-columns:1fr;min-height:100svh}'))css+=mobileFix;
 
-const mobileNavFix='
-@media(max-width:760px){
- .sidebar{width:100%;min-width:0;padding:12px 12px 10px;overflow:hidden}
- .sidebar nav{display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-width:100%;min-width:0;gap:6px;scrollbar-width:thin;-webkit-overflow-scrolling:touch;touch-action:pan-x}
- .nav-item{flex:0 0 auto;white-space:nowrap}
- .side-bottom{display:none}
- .mobile-account{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;background:#172235;color:#fff}
- .mobile-account-copy{min-width:0;display:flex;flex-direction:column;gap:3px}
- .mobile-account-copy b{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
- .mobile-account-copy small{font-size:10px;color:#b9c4d6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
- .mobile-account .signout{flex:0 0 auto;background:#25324a;border-color:#526079;color:#fff;padding:9px 12px}
- .metrics-grid .metric strong{white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;font-size:clamp(14px,4vw,19px);line-height:1.2}
- .content .table-wrap table{min-width:680px}
- .content .table-wrap th:first-child,.content .table-wrap td:first-child{min-width:190px}
-}
-';
+const mobileNavFix="\n@media(max-width:760px){\n .sidebar{width:100%;min-width:0;padding:12px 12px 10px;overflow:hidden}\n .sidebar nav{display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-width:100%;min-width:0;gap:6px;scrollbar-width:thin;-webkit-overflow-scrolling:touch;touch-action:pan-x}\n .nav-item{flex:0 0 auto;white-space:nowrap}\n .side-bottom{display:none}\n .mobile-account{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;background:#172235;color:#fff}\n .mobile-account-copy{min-width:0;display:flex;flex-direction:column;gap:3px}\n .mobile-account-copy b{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n .mobile-account-copy small{font-size:10px;color:#b9c4d6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n .mobile-account .signout{flex:0 0 auto;background:#25324a;border-color:#526079;color:#fff;padding:9px 12px}\n .metrics-grid .metric strong{white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;font-size:clamp(14px,4vw,19px);line-height:1.2}\n .content .table-wrap table{min-width:680px}\n .content .table-wrap th:first-child,.content .table-wrap td:first-child{min-width:190px}\n}\n";
 if(!css.includes('.mobile-account{display:flex'))css+=mobileNavFix;
 fs.writeFileSync(cssPath,css);
 console.log('patched app.js; prompt()=0; confirm()=0; alert()=0; ledger credit RPC='+(s.includes("rpc('student_available_credit')")?'present':'not found'));
