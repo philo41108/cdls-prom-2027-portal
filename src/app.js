@@ -390,10 +390,35 @@ async function impersonatedStudentTab(){
 
 async function proofsPage(){
  const {data:proofs,error}=await supabase.from('payment_proofs').select('*').order('submitted_at',{ascending:false});if(error)throw error;
- const {data:directory}=await supabase.rpc('admin_student_directory');const map={};(directory||[]).forEach(s=>map[s.student_id]=s);
- $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">PAYMENT REVIEW</span><h2>Payment proofs</h2><p>Verify submitted proof before it becomes a confirmed payment.</p></div><span class="student-tag">${proofs.filter(p=>p.status==='pending').length} pending</span></div><div class="panel"><div class="toolbar"><select id="proof-filter" class="select"><option value="all">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></div><div class="table-wrap"><table><thead><tr><th>Student</th><th>Submitted</th><th>Claimed amount</th><th>Status</th><th>Action</th></tr></thead><tbody id="proof-rows">${proofs.map(p=>`<tr data-status="${p.status}"><td><b>${esc(map[p.student_id]?.full_name||map[p.student_id]?.student_number||'Student')}</b></td><td>${new Date(p.submitted_at).toLocaleString()}</td><td>${money(p.claimed_amount_minor)}</td><td><span class="tag ${p.status==='approved'?'success':p.status==='rejected'?'danger':'pending'}">${titleCase(p.status)}</span></td><td>${p.status==='pending'&&(permissionCache.approve_proofs||permissionCache.reject_proofs)?`<button class="small-button" data-review="${p.id}">Review</button>`:'—'}</td></tr>`).join('')}</tbody></table></div></div><div id="proof-modal"></div>`;
+ const {data:directory}=await supabase.rpc('admin_student_directory');const map={};(directory||[]).forEach(st=>map[st.student_id]=st);
+ // Optional reconciliation context enriches filenames with the round/obligation
+ // when an approved proof has already produced an allocated payment.
+ const [paymentsResult,allocationsResult,obligationsResult,roundsResult]=await Promise.all([
+  supabase.from('payments').select('id,student_id,payment_date'),
+  supabase.from('payment_allocations').select('payment_id,obligation_id'),
+  supabase.from('obligations').select('id,student_id,deposit_round_id,obligation_type,description,parent_obligation_id'),
+  supabase.from('deposit_rounds').select('id,name')
+ ]);
+ const paymentsById=Object.fromEntries((paymentsResult.data||[]).map(p=>[p.id,p]));
+ const obligationsById=Object.fromEntries((obligationsResult.data||[]).map(o=>[o.id,o]));
+ const roundsById=Object.fromEntries((roundsResult.data||[]).map(r=>[r.id,r]));
+ const allocationsByPayment=new Map();
+ (allocationsResult.data||[]).forEach(a=>{if(!allocationsByPayment.has(a.payment_id))allocationsByPayment.set(a.payment_id,[]);allocationsByPayment.get(a.payment_id).push(a);});
+ paymentProofById.clear();
+ const enriched=(proofs||[]).map(p=>{
+  const targets=(allocationsByPayment.get(p.resulting_payment_id)||[]).map(a=>obligationsById[a.obligation_id]).filter(Boolean);
+  const target=targets.find(o=>o.obligation_type==='late_fee')||targets[0];
+  const round=target?.deposit_round_id?roundsById[target.deposit_round_id]:null;
+  const context=target?.obligation_type==='late_fee'?'Late fee · '+(target.description||'Fee'):round?.name||target?.description||'Payment proof';
+  const studentInfo=map[p.student_id]||{};
+  const proof={...p,student_name:studentInfo.full_name||studentInfo.student_number||'Student',student_number:studentInfo.student_number||'',context_label:context};
+  paymentProofById.set(proof.id,proof);
+  return proof;
+ });
+ $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">PAYMENT REVIEW</span><h2>Payment proofs</h2><p>Verify submitted proof before it becomes a confirmed payment.</p></div><span class="student-tag">${enriched.filter(p=>p.status==='pending').length} pending</span></div><div class="panel"><div class="toolbar"><select id="proof-filter" class="select"><option value="all">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></div><div class="table-wrap"><table><thead><tr><th>Student</th><th>Submitted</th><th>Claimed amount</th><th>Status</th><th>Action</th></tr></thead><tbody id="proof-rows">${enriched.map(p=>`<tr data-status="${p.status}"><td><b>${esc(p.student_name)}</b><small>${esc(p.student_number||'')}</small></td><td>${new Date(p.submitted_at).toLocaleString()}</td><td>${money(p.claimed_amount_minor)}</td><td><span class="tag ${p.status==='approved'?'success':p.status==='rejected'?'danger':'pending'}">${titleCase(p.status)}</span></td><td><div class="proof-actions"><button class="small-button" type="button" data-open-proof="${p.id}">View</button><button class="small-button" type="button" data-download-proof="${p.id}">Download</button>${p.status==='pending'&&(permissionCache.approve_proofs||permissionCache.reject_proofs)?`<button class="small-button" data-review="${p.id}">Review</button>`:''}</div></td></tr>`).join('')}</tbody></table></div></div><div id="proof-modal"></div>`;
  $('#proof-filter').onchange=e=>$('#proof-rows').querySelectorAll('tr').forEach(tr=>tr.hidden=e.target.value!=='all'&&tr.dataset.status!==e.target.value);
- $('#proof-rows').querySelectorAll('[data-review]').forEach(b=>b.onclick=()=>reviewProof(proofs.find(p=>p.id===b.dataset.review)));
+ $('#proof-rows').querySelectorAll('[data-review]').forEach(b=>b.onclick=()=>reviewProof(enriched.find(p=>p.id===b.dataset.review)));
+ bindPaymentProofButtons();
 }
 async function reviewProof(p){
  const {data:urls,error}=await supabase.storage.from('payment-proofs').createSignedUrl(p.storage_path,300);const modal=$('#proof-modal');
