@@ -37,8 +37,12 @@ begin
   perform 1 from public.obligations where id=any(v_obligation_ids)
   order by student_id,id for update;
 
-  select coalesce(sum(amount_minor),0),count(*) into v_allocation_total,v_allocation_count
-  from public.payment_allocations where obligation_id=any(v_obligation_ids);
+  select coalesce(sum(a.amount_minor),0),count(*) into v_allocation_total,v_allocation_count
+  from public.payment_allocations a
+  where a.obligation_id=any(v_obligation_ids)
+     or a.reverses_allocation_id in (
+       select base.id from public.payment_allocations base where base.obligation_id=any(v_obligation_ids)
+     );
 
   v_before:=jsonb_build_object('round',to_jsonb(v_round),'obligation_ids',to_jsonb(v_obligation_ids),
     'student_ids',to_jsonb(v_student_ids),'allocation_rows',v_allocation_count,
