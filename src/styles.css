@@ -266,3 +266,7 @@ body.student-maintenance-mode .content{min-height:100svh!important;padding:clamp
 /* Keep the student dossier financial actions visibly separate. */
 .student-finance-actions{display:flex;flex-direction:column;align-items:flex-start;gap:18px}
 .student-finance-actions>#extra-charge-form{width:100%}
+
+/* Consistent spacing between adjacent controls inside table cells */
+td > :is(button,a) + :is(button,a){margin-left:8px}
+td > :is(button,a){margin-block:2px}
