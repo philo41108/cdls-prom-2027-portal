@@ -440,7 +440,9 @@ $function$;
 
 revoke all on function public.create_deposit_round(text,bigint,date,bigint,text,integer,boolean,text,uuid[],text) from public,anon;
 grant execute on function public.create_deposit_round(text,bigint,date,bigint,text,integer,boolean,text,uuid[],text) to authenticated;
-revoke all on function public.admin_get_deposit_round_audience(uuid) from public,anon;\ngrant execute on function public.admin_get_deposit_round_audience(uuid) to authenticated;\nrevoke all on function public.admin_update_deposit_round_audience(uuid,text,uuid[],text) from public,anon;
+revoke all on function public.admin_get_deposit_round_audience(uuid) from public,anon;
+grant execute on function public.admin_get_deposit_round_audience(uuid) to authenticated;
+revoke all on function public.admin_update_deposit_round_audience(uuid,text,uuid[],text) from public,anon;
 grant execute on function public.admin_update_deposit_round_audience(uuid,text,uuid[],text) to authenticated;
 
 commit;
