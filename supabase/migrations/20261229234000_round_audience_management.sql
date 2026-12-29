@@ -183,7 +183,7 @@ declare
 begin
   if p_round_id is null then raise exception 'Round id is required'; end if;
   if coalesce(trim(p_reason),'')='' then raise exception 'A reason is required'; end if;
-  if p_audience_mode not in ('all','selected') then
+  if coalesce(p_audience_mode,'') not in ('all','selected') then
     raise exception 'Audience must be all or selected';
   end if;
 
@@ -199,7 +199,7 @@ begin
 
   if p_audience_mode='selected' then
     if coalesce(cardinality(p_student_ids),0)=0
-       or array_position(p_student_ids,null) is not null
+       or array_position(p_student_ids,null::uuid) is not null
        or cardinality(p_student_ids)<>(select count(distinct x) from unnest(p_student_ids) x) then
       raise exception 'Select at least one unique student for this round';
     end if;
