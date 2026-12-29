@@ -220,7 +220,7 @@ function paymentProofFilename(proof){
  const leaf=(proof.storage_path||'').split('/').pop(),dot=leaf.lastIndexOf('.');
  const rawExt=dot>0?leaf.slice(dot+1).toLowerCase():'';
  const ext=/^[a-z0-9]{2,5}$/.test(rawExt)?rawExt:'file';
- const clean=value=>value.normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,60)||'proof';
+ const clean=value=>value.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,60)||'proof';
  return `${clean(student)}-${clean(context)}-${day}.${ext}`;
 }
 async function fetchPaymentProofBlob(proof){
@@ -275,6 +275,7 @@ async function openPaymentProof(id,download=false){
   if(type.startsWith('image/')){
    const img=document.createElement('img');img.className='proof-viewer-image';img.alt='Uploaded payment proof';img.src=objectUrl;
    img.onerror=()=>{body.innerHTML='<div class="notice warning">The uploaded image could not be displayed. The proof row is still available; try downloading the file.</div>';};
+    img.onload=()=>{if(img.naturalHeight>img.naturalWidth)root.querySelector('.proof-viewer-dialog')?.classList.add('proof-viewer-portrait');};
    body.replaceChildren(img);
   }else if(type==='application/pdf'||ext==='pdf'){
    const frame=document.createElement('iframe');frame.className='proof-viewer-pdf';frame.title='Uploaded payment proof PDF';frame.src=objectUrl;
