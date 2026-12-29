@@ -61,6 +61,20 @@ Deno.serve(async (req: Request) => {
   let requestId: string | null = null;
 
   if (requestMode) {
+    if (!["super_admin", "committee_member"].includes(actor.role)) {
+      return json({ error: "Only an active committee member can generate an approved request link" }, 403);
+    }
+    const userClient = createClient(url, serviceKey, {
+      global: { headers: { Authorization: `Bearer ${token}` } },
+      auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+    });
+    const { data: canReview, error: permissionError } = await userClient.rpc("has_permission", {
+      required_permission: "view_students",
+    });
+    if (permissionError || canReview !== true) {
+      return json({ error: "You do not have permission to review student reset requests" }, 403);
+    }
+
     if (!isUuid(body.request_id) || !["super_admin", "committee_member"].includes(actor.role)) {
       return json({ error: "A valid approved reset request is required" }, 403);
     }
@@ -78,8 +92,8 @@ Deno.serve(async (req: Request) => {
       console.error("admin-reset-student-password request lookup failed", requestError.message);
       return json({ error: "Could not verify the approved reset request" }, 500);
     }
-    if (!resetRequest || resetRequest.status !== "approved" || resetRequest.reviewed_by !== actorId) {
-      return json({ error: "This request has not been approved by your account" }, 403);
+    if (!resetRequest || resetRequest.status !== "approved") {
+      return json({ error: "This request has not been approved" }, 403);
     }
     if (resetRequest.reset_link_generated_at) {
       return json({ error: "A reset link was already generated for this request. It is shown only once." }, 409);
@@ -155,13 +169,13 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Could not require a new password; no reset link was issued" }, 500);
   }
 
+  const generatedAt = new Date().toISOString();
   if (requestId) {
     const { data: claimedRequest, error: claimError } = await admin
       .from("student_password_reset_requests")
-      .update({ reset_link_generated_at: new Date().toISOString() })
+      .update({ reset_link_generated_at: generatedAt })
       .eq("id", requestId)
       .eq("status", "approved")
-      .eq("reviewed_by", actorId)
       .is("reset_link_generated_at", null)
       .select("id")
       .maybeSingle();
@@ -192,7 +206,7 @@ Deno.serve(async (req: Request) => {
     const [restoreProfile, restoreRequest] = await Promise.all([
       admin.from("profiles").update({ must_change_password: target.must_change_password }).eq("id", userId),
       requestId
-        ? admin.from("student_password_reset_requests").update({ reset_link_generated_at: null }).eq("id", requestId).eq("reviewed_by", actorId)
+        ? admin.from("student_password_reset_requests").update({ reset_link_generated_at: null }).eq("id", requestId).eq("reset_link_generated_at", generatedAt)
         : Promise.resolve({ error: null }),
     ]);
     console.error("admin-reset-student-password audit insert failed", {
