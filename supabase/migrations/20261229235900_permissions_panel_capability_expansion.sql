@@ -1,4 +1,5 @@
 -- Function-body guardrail (2026-12-29): an earlier draft accidentally removed the per-student credit reallocation loop from admin_delete_deposit_round and changed additional logic in admin_begin_student_deletion and admin_begin_committee_account_deletion. Those regressions were caught by comparing against production pg_get_functiondef. The corrected permission-only rule is strict: for an existing function, change only its authorization guard line; preserve every other line and behavior.
+-- Baseline limitation: admin_begin_student_deletion and admin_begin_committee_account_deletion are not defined in main's migrations; for those two functions, the production pg_get_functiondef dump is the only baseline, not repository migration history.
 -- Expand committee permissions to cover the current money and deletion capabilities.
 -- New capabilities are denied to committee members by default; Super Admins remain
 -- authorized through has_permission(). Individual overrides continue to use the
