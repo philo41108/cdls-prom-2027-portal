@@ -173,6 +173,7 @@ declare
   v_removed_ids uuid[];
   v_student_id uuid;
   v_obligation_id uuid;
+  v_remove_result jsonb;
   v_scheduled bigint;
   v_paid_before bigint;
   v_paid_after bigint;
@@ -268,13 +269,10 @@ begin
       and o.obligation_type='instalment'
     for update;
     if v_obligation_id is not null then
-      declare v_result jsonb;
-      begin
-        v_result:=public.admin_remove_student_obligation(v_obligation_id,p_reason);
-        v_removed_count:=v_removed_count+coalesce((v_result->>'removed_obligation_count')::integer,1);
-        v_released_minor:=v_released_minor+coalesce((v_result->>'released_allocation_net_minor')::bigint,0);
-        v_reallocated_minor:=v_reallocated_minor+coalesce((v_result->>'reallocated_to_other_obligations_minor')::bigint,0);
-      end;
+      v_remove_result:=public.admin_remove_student_obligation(v_obligation_id,p_reason);
+      v_removed_count:=v_removed_count+coalesce((v_remove_result->>'removed_obligation_count')::integer,1);
+      v_released_minor:=v_released_minor+coalesce((v_remove_result->>'released_allocation_net_minor')::bigint,0);
+      v_reallocated_minor:=v_reallocated_minor+coalesce((v_remove_result->>'reallocated_to_other_obligations_minor')::bigint,0);
     end if;
   end loop;
 
