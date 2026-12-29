@@ -90,15 +90,13 @@ async function loadTab(){
     else if(activeTab==='audit') await auditPage();
   }catch(e){$('.content').innerHTML=`<div class="empty-state"><b>Could not load this section</b><p>${esc(e.message||String(e))}</p></div>`;}
 }
-async function obligationBalances(obligations,allocations){
-  return Promise.all(obligations.map(async ob=>{
+function obligationBalances(obligations,allocations,waivers){
+  return obligations.map(ob=>{
     const paid=allocations.filter(x=>x.obligation_id===ob.id).reduce((s,x)=>s+Number(x.amount_minor||0),0);
-    const {data:remaining,error}=await supabase.rpc('obligation_outstanding_minor',{p_obligation_id:ob.id});
-    if(error)throw error;
-    const amount=Number(ob.amount_minor||0),outstanding=Math.max(0,Number(remaining||0));
-    const waived=Math.max(0,amount-paid-outstanding);
-    return {...ob,paid,waived,remaining:outstanding};
-  }));
+    const waived=(waivers||[]).filter(x=>x.obligation_id===ob.id).reduce((s,x)=>s+Number(x.amount_minor||0),0);
+    const amount=Number(ob.amount_minor||0),remaining=Math.max(0,amount-paid-waived);
+    return {...ob,paid,waived,remaining};
+  });
 }
 async function studentData(id){
   const [o,p,a,w,proofs]=await Promise.all([
@@ -110,7 +108,7 @@ async function studentData(id){
   ]);
   for(const x of [o,p,a,w,proofs]) if(x.error) throw x.error;
   const obligations=o.data||[],ids=new Set(obligations.map(x=>x.id)),alloc=(a.data||[]).filter(x=>ids.has(x.obligation_id));
-  const outstanding=await obligationBalances(obligations,alloc);
+  const outstanding=obligationBalances(obligations,alloc,w.data||[]);
   const paid=(p.data||[]).filter(x=>['confirmed','reversal'].includes(x.status)).reduce((s,x)=>s+Number(x.amount_minor||0),0);
   const allocated=alloc.reduce((s,x)=>s+Number(x.amount_minor||0),0);
   const credit=Math.max(0,paid-allocated);
@@ -198,7 +196,7 @@ async function impersonatedStudentTab(){
  const d=data;const st=d.student;const obligations=d.obligations||[];const payments=d.payments||[];const proofs=d.proofs||[];
  const scheduled=obligations.reduce((sum,o)=>sum+Number(o.amount_minor),0);const scheduledInstalments=obligations.filter(o=>o.obligation_type==='instalment').reduce((sum,o)=>sum+Number(o.amount_minor),0);const due=obligations.reduce((sum,o)=>sum+Number(o.remaining_minor),0);const packageFee=Number(st.package_fee_minor);
  const banner=`<div class="impersonation-banner"><div><b>Viewing as ${esc(st.full_name||st.student_number||'Student')}</b><small>Every action is recorded under your Super Admin identity.</small></div><button id="exit-student-view">Exit Student View ×</button></div>`;
- const overview=`<div class="welcome-row"><div><span class="eyebrow">STUDENT ACCOUNT · ADMIN VIEW</span><h2>Welcome, ${esc((st.full_name||'Student').split(' ')[0])}.</h2><p>Student-facing portal view for ${esc(st.student_number||'this account')}.</p></div></div><div class="metrics-grid">${metric('Package fee',money(packageFee),'Total Prom package')}${metric('Net payments',money(d.confirmed_paid_minor),'After reversals','green')}${metric('Scheduled outstanding',money(due),'Currently due')}${metric('Unscheduled balance',money(Math.max(0,packageFee-scheduledInstalments)),'Not yet scheduled','blue')}</div><div class="panel"><div class="panel-head"><div><h3>Payment schedule</h3><p>Student-visible obligations and current status.</p></div><button class="text-button" id="imp-go-payments">Payments & proofs →</button></div>${obligations.length?`<div class="table-wrap"><table><thead><tr><th>Obligation</th><th>Due date</th><th>Amount</th><th>Status</th></tr></thead><tbody>${obligations.map(o=>`<tr><td><b>${esc(o.description)}</b><small>${esc(o.obligation_type.replace('_',' '))}</small></td><td>${date(o.due_at)}</td><td>${money(o.amount_minor)}</td><td><span class="tag ${Number(o.remaining_minor)===0?'success':'pending'}">${Number(o.remaining_minor)===0?'Paid':money(o.remaining_minor)+' due'}</span></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">No instalments have been scheduled yet.</div>'}</div>`;
+ const overview=`<div class="welcome-row"><div><span class="eyebrow">STUDENT ACCOUNT · ADMIN VIEW</span><h2>Welcome, ${esc((st.full_name||'Student').split(' ')[0])}.</h2><p>Student-facing portal view for ${esc(st.student_number||'this account')}.</p></div></div><div class="metrics-grid">${metric('Package fee',money(packageFee),'Total Prom package')}${metric('Net payments',money(d.confirmed_paid_minor),'After reversals','green')}${metric('Scheduled outstanding',money(due),'Currently due')}${metric('Unscheduled balance',money(Math.max(0,packageFee-scheduledInstalments)),'Not yet scheduled','blue')}${metric('Available credit',money(d.available_credit_minor),'Unallocated payments','blue')}</div><div class="panel"><div class="panel-head"><div><h3>Payment schedule</h3><p>Student-visible obligations and current status.</p></div><button class="text-button" id="imp-go-payments">Payments & proofs →</button></div>${obligations.length?`<div class="table-wrap"><table><thead><tr><th>Obligation</th><th>Due date</th><th>Amount</th><th>Status</th></tr></thead><tbody>${obligations.map(o=>`<tr><td><b>${esc(o.description)}</b><small>${esc(o.obligation_type.replace('_',' '))}</small></td><td>${date(o.due_at)}</td><td>${money(o.amount_minor)}</td><td><span class="tag ${Number(o.remaining_minor)===0?'success':'pending'}">${Number(o.remaining_minor)===0?'Paid':money(o.remaining_minor)+' due'}</span></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">No instalments have been scheduled yet.</div>'}</div>`;
  const paymentsPage=`<div class="welcome-row"><div><span class="eyebrow">STUDENT ACCOUNT · ADMIN VIEW</span><h2>Payments & obligations</h2><p>Student-facing payment history and proof submission.</p></div></div><div class="metrics-grid compact">${metric('Total paid',money(d.confirmed_paid_minor),'Confirmed payments','green')}${metric('Outstanding',money(due),'Scheduled obligations')}${metric('Available credit',money(d.available_credit_minor),'Unallocated amount','blue')}</div><div class="panel"><div class="panel-head"><div><h3>Payment history</h3><p>Confirmed transactions only.</p></div></div>${paymentTable(payments)}</div><div class="panel"><div class="panel-head"><div><h3>Submitted payment proofs</h3><p>Proofs do not count as payments until approved.</p></div></div>${proofs.length?`<div class="table-wrap"><table><thead><tr><th>Submitted</th><th>Claimed amount</th><th>Status</th><th>Review note</th></tr></thead><tbody>${proofs.map(p=>`<tr><td>${new Date(p.submitted_at).toLocaleDateString()}</td><td>${money(p.claimed_amount_minor)}</td><td><span class="tag ${p.status==='approved'?'success':p.status==='rejected'?'danger':'pending'}">${titleCase(p.status)}</span></td><td>${esc(p.reviewer_note||'—')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">No payment proofs submitted.</div>'}</div>${proofUploadPanel()}`;
  $('.content').innerHTML=banner+(activeTab==='payments'?paymentsPage:overview);
  $('#exit-student-view').onclick=stopImpersonation;
