@@ -30,10 +30,12 @@ update public.permission_catalog
 set description='Edit deposit round details, including amounts where allocation rules permit, and future payment schedule settings.'
 where permission_key='edit_payment_schedule';
 
-create or replace function public.admin_begin_student_deletion(p_student_id uuid)
-returns jsonb
-language plpgsql security definer set search_path=''
-as $$
+CREATE OR REPLACE FUNCTION public.admin_begin_student_deletion(p_student_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 declare
   v_actor uuid:=public.require_permission('delete_students');
   v_student public.students%rowtype;
@@ -55,80 +57,66 @@ begin
   select coalesce(array_agg(id),'{}'::uuid[]) into v_payment_ids
   from public.payments where student_id=p_student_id;
 
-  select coalesce(jsonb_agg(jsonb_build_object(
-    'bucket',storage_bucket,'path',storage_path
-  )),'[]'::jsonb) into v_proof_files
-  from public.payment_proofs where student_id=p_student_id
-    and storage_bucket is not null and storage_path is not null;
+  select coalesce(jsonb_agg(jsonb_build_object('bucket',storage_bucket,'path',storage_path)),'[]'::jsonb)
+    into v_proof_files
+  from public.payment_proofs
+  where student_id=p_student_id and storage_bucket is not null and storage_path is not null;
 
   v_audit_id:=public.write_audit(
     'student_permanently_deleted','student',p_student_id::text,
-    'Permanent deletion requested by an authorized administrator',
-    jsonb_build_object(
-      'full_name',v_profile.full_name,'email',v_profile.email,
-      'student_number',v_student.student_number,'profile_id',v_profile.id
-    ),
+    'Permanent deletion requested by Super Admin',
+    jsonb_build_object('full_name',v_profile.full_name,'email',v_profile.email,
+      'student_number',v_student.student_number,'profile_id',v_profile.id),
     jsonb_build_object('database_rows_deleted',true,'external_cleanup','pending'),
     null,
-    jsonb_build_object(
-      'deletion_job',true,
-      'external_cleanup',jsonb_build_object(
-        'status','pending','storage_remaining',v_proof_files,
-        'auth_user_id',v_profile.id,'auth_pending',true,
-        'last_error',null
-      )
-    )
+    jsonb_build_object('deletion_job',true,'external_cleanup',
+      jsonb_build_object('status','pending','storage_remaining',v_proof_files,
+        'auth_user_id',v_profile.id,'auth_pending',true,'last_error',null))
   );
 
-  -- 1. Allocations (including reversal allocations) must go before payments/obligations.
+  -- 1. Allocations.
   delete from public.payment_allocations
   where payment_id=any(v_payment_ids) or obligation_id=any(v_obligation_ids);
 
-  -- Proof rows refer to payments with ON DELETE RESTRICT. Detach the payment
-  -- pointer now; proof records themselves are deleted in their requested later step.
+  -- Preserve proof records until their ordered deletion step; detach payment FK.
   update public.payment_proofs set resulting_payment_id=null
   where student_id=p_student_id and resulting_payment_id=any(v_payment_ids);
 
-  -- 2. Payments and reversals. All rows for this student are deleted in one statement
-  -- so the self-referencing reversal FK is checked against the final statement state.
+  -- 2. Payments and reversals.
   delete from public.payments where student_id=p_student_id;
 
-  -- 3. Waiver reinstatements, then waivers (their FK requires this order).
+  -- 3. Waiver reinstatements, then waivers.
   delete from public.obligation_waiver_reinstatements
   where waiver_id in (
     select id from public.obligation_waivers where obligation_id=any(v_obligation_ids)
   );
   delete from public.obligation_waivers where obligation_id=any(v_obligation_ids);
 
-  -- 4. Proof rows. Storage objects are removed by the Edge Function after commit.
+  -- 4. Proof rows. Storage files are removed after this transaction commits.
   delete from public.payment_proofs where student_id=p_student_id;
 
-  -- Impersonation references must be cleared before the student row can be removed.
   delete from public.impersonation_sessions where student_id=p_student_id;
 
-  -- 5. Obligations, including nested late fees, as one set to satisfy parent FK.
+  -- 5. Obligations.
   delete from public.obligations where student_id=p_student_id;
 
-  -- 6-7. The student.profile_id FK is RESTRICT, so detach it first. This permits
-  -- the requested profile-then-student delete order without changing other rows.
+  -- Detach the student/profile FK, then delete profile and student.
   update public.students set profile_id=null where id=p_student_id;
   delete from public.profiles where id=v_profile.id;
   delete from public.students where id=p_student_id;
 
-  return jsonb_build_object(
-    'success',true,'audit_id',v_audit_id,
-    'student_name',v_profile.full_name,
-    'storage_remaining',v_proof_files,
-    'auth_user_id',v_profile.id,
-    'auth_pending',true
-  );
-end $$;
+  return jsonb_build_object('success',true,'audit_id',v_audit_id,
+    'student_name',v_profile.full_name,'storage_remaining',v_proof_files,
+    'auth_user_id',v_profile.id,'auth_pending',true);
+end $function$
+;
 
-create or replace function public.admin_begin_committee_account_deletion(
- p_user_id uuid,p_confirm_name text,p_reason text
-) returns jsonb
-language plpgsql security definer set search_path=''
-as $$
+CREATE OR REPLACE FUNCTION public.admin_begin_committee_account_deletion(p_user_id uuid, p_confirm_name text, p_reason text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 declare
  v_actor uuid:=public.require_permission('delete_committee_accounts');
  v_target public.profiles%rowtype;
@@ -146,10 +134,6 @@ begin
  if not found then raise exception 'Committee account not found'; end if;
  if v_target.role not in ('committee_member'::public.app_role,'super_admin'::public.app_role) then
    raise exception 'Only committee accounts can be deleted here';
- end if;
- if public.current_app_role() is distinct from 'super_admin'::public.app_role
-    and v_target.role<>'committee_member'::public.app_role then
-   raise exception 'Committee members can delete only committee member accounts';
  end if;
  if v_target.full_name is distinct from coalesce(p_confirm_name,'') then
    raise exception 'Typed name does not match';
@@ -169,14 +153,15 @@ begin
  );
  return jsonb_build_object('success',true,'audit_id',v_audit_id,'auth_user_id',p_user_id,
   'full_name',v_target.full_name,'email',v_target.email,'role',v_target.role);
-end $$;
+end $function$
+;
 
-create or replace function public.admin_delete_deposit_round(
-  p_round_id uuid,
-  p_reason text default 'Deposit round deleted'
-) returns jsonb
-language plpgsql security definer set search_path=''
-as $$
+CREATE OR REPLACE FUNCTION public.admin_delete_deposit_round(p_round_id uuid, p_reason text DEFAULT 'Deposit round deleted'::text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 declare
   v_actor uuid:=public.require_permission('delete_deposit_rounds');
   v_round public.deposit_rounds%rowtype;
@@ -243,10 +228,15 @@ begin
       'allocation_net_minor_returned_to_credit',v_allocation_total,
       'payments_changed',false,'statement_cash_lines_changed',false));
 
+  for v_student_id in select unnest(v_student_ids) order by 1 loop
+    perform public.allocate_student_credit_oldest_first_internal(v_student_id);
+  end loop;
+
   return jsonb_build_object('success',true,'round_id',p_round_id,
     'obligation_count',cardinality(v_obligation_ids),'allocation_rows_removed',v_allocation_count,
     'allocation_net_minor_returned_to_credit',v_allocation_total,'payments_changed',false);
-end $$;
+end $function$
+;
 
 CREATE OR REPLACE FUNCTION public.admin_remove_student_obligation(
   p_obligation_id uuid,
