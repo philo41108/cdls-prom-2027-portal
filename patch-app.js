@@ -45,5 +45,7 @@ if(s.includes(oldCredit))s=s.replace(oldCredit,newCredit);
 const count=(s.match(/prompt\s*\(/g)||[]).length;
 if(count!==0)throw Error('prompt() remains: '+count);
 if(/\b(confirm|alert)\s*\(/.test(s))throw Error('Native confirm/alert remains');
+// String.raw preserves escape characters; remove the escapes used only to nest template literals in this patch source.
+s=s.replace(/\\`/g,'`').replace(/\\\\\$\{/g,'${');
 fs.writeFileSync(path,s);
 console.log('patched app.js; prompt()=0; confirm()=0; alert()=0; ledger credit RPC='+(s.includes("rpc('student_available_credit')")?'present':'not found'));
