@@ -171,9 +171,52 @@ begin
 end
 $function$;
 
--- Remove the legacy seven-argument overload so PostgREST has one unambiguous
--- creation path. The portal now supplies audience and reason explicitly.
-drop function public.create_deposit_round(text,bigint,date,bigint,text,integer,boolean);
+-- Remove legacy/other overloads only when they exist. Production may have a
+-- seven-argument signature whose argument types differ from the historical
+-- definition, so discover overloads from the catalog rather than assuming
+-- their exact identity. Keep only the new ten-argument entry point.
+do $migration$
+declare
+  v_signature text;
+begin
+  for v_signature in
+    select pg_get_function_identity_arguments(p.oid)
+    from pg_catalog.pg_proc p
+    join pg_catalog.pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public'
+      and p.proname='create_deposit_round'
+      and p.prokind='f'
+      and not (
+        p.pronargs=10
+        and p.proargtypes::oid[]=array[
+          'text'::regtype::oid,
+          'bigint'::regtype::oid,
+          'date'::regtype::oid,
+          'bigint'::regtype::oid,
+          'text'::regtype::oid,
+          'integer'::regtype::oid,
+          'boolean'::regtype::oid,
+          'text'::regtype::oid,
+          'uuid[]'::regtype::oid,
+          'text'::regtype::oid
+        ]::oid[]
+      )
+  loop
+    execute format('drop function public.create_deposit_round(%s)',v_signature);
+  end loop;
+
+  if (
+    select count(*)
+    from pg_catalog.pg_proc p
+    join pg_catalog.pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public'
+      and p.proname='create_deposit_round'
+      and p.prokind='f'
+  ) <> 1 then
+    raise exception 'Expected exactly one public.create_deposit_round function after overload cleanup';
+  end if;
+end
+$migration$;
 
 create or replace function public.admin_update_deposit_round_audience(
   p_round_id uuid,
@@ -397,7 +440,9 @@ $function$;
 
 revoke all on function public.create_deposit_round(text,bigint,date,bigint,text,integer,boolean,text,uuid[],text) from public,anon;
 grant execute on function public.create_deposit_round(text,bigint,date,bigint,text,integer,boolean,text,uuid[],text) to authenticated;
-revoke all on function public.admin_get_deposit_round_audience(uuid) from public,anon;\ngrant execute on function public.admin_get_deposit_round_audience(uuid) to authenticated;\nrevoke all on function public.admin_update_deposit_round_audience(uuid,text,uuid[],text) from public,anon;
+revoke all on function public.admin_get_deposit_round_audience(uuid) from public,anon;
+grant execute on function public.admin_get_deposit_round_audience(uuid) to authenticated;
+revoke all on function public.admin_update_deposit_round_audience(uuid,text,uuid[],text) from public,anon;
 grant execute on function public.admin_update_deposit_round_audience(uuid,text,uuid[],text) to authenticated;
 
 commit;
