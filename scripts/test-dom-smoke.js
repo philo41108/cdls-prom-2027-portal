@@ -93,6 +93,23 @@ for (const [label, passed] of roundAudienceChecks) {
   if (!passed) failures.push(`Round audience regression: ${label}`);
 }
 
+
+const routingChecks = [
+  ['workspace routes are encoded in the URL hash', source.includes("function routeHash(") && source.includes("window.location.hash")],
+  ['hash changes restore the route for back and forward navigation', source.includes("addEventListener('hashchange'") && source.includes('restoreRoute();loadTab();')],
+  ['navigation writes browser history without a router dependency', source.includes('function navigateRoute(') && source.includes("window.location.hash=hash") && !source.includes('react-router')],
+  ['shared links restore the requested tab after authentication', source.includes('await refreshPermissions();restoreRoute();shell(\'\');await loadTab();')],
+  ['student directory search survives reload', source.includes("search.value=routeParams.get('search')||''") && source.includes("setRouteParam('search',e.target.value)")],
+  ['student profile selection is shareable and restored', source.includes("navigateRoute('students',{student:b.dataset.detail})") && source.includes("const selectedId=routeParams.get('student')") && source.includes('await studentDetail(selectedId,students)')],
+  ['closing a student profile clears its URL selection', source.includes("setRouteParam('student',null)")],
+  ['proof status filter survives reload', source.includes("routeParams.get('status')") && source.includes("setRouteParam('status',e.target.value==='all'?null:e.target.value)")],
+  ['selected payment obligation survives reload', source.includes("routeParams.get('obligation')") && source.includes("navigateRoute('payments',{obligation:b.dataset.payObligation})")],
+  ['hash route access is checked against the current role and permissions', source.includes('function canAccessTab(') && source.includes('if(!canAccessTab(activeTab))')]
+];
+for (const [label, passed] of routingChecks) {
+  if (!passed) failures.push(`Routing regression: ${label}`);
+}
+
 if (failures.length) {
   console.error(failures.join('\n'));
   process.exit(1);
