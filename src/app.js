@@ -67,13 +67,7 @@ async function loadUser(){
   profile=p;
   if(profile.must_change_password){passwordChangeScreen();return;}
   if(profile.role==='student'){
-    const {data:maintenance,error:maintenanceError}=await supabase.from('settings').select('setting_value').eq('setting_key','student_portal_maintenance').maybeSingle();
-    if(maintenanceError){loginScreen('Could not verify portal availability. Please try again.');return;}
-    studentMaintenanceEnabled=maintenance?.setting_value===true;
-    if(!studentMaintenanceEnabled){
-      const {data:st}=await supabase.from('students').select('*').eq('profile_id',profile.id).maybeSingle();student=st;
-      if(!student){await supabase.auth.signOut();loginScreen('Your student record has not been linked yet. Please contact the committee.');return;}
-    } else { student=null; }
+    student=null;studentMaintenanceEnabled=false;
   } else if(profile.role==='super_admin'){
     const {data:openSession}=await supabase.from('impersonation_sessions').select('id,student_id').eq('admin_user_id',profile.id).is('ended_at',null).order('started_at',{ascending:false}).limit(1).maybeSingle();
     if(openSession)impersonation={sessionId:openSession.id,studentId:openSession.student_id};
@@ -84,7 +78,18 @@ async function loadTab(){
   renderNav();$('#page-title').textContent=activeTab==='overview'?'Overview':titleCase(activeTab);
   $('.content').innerHTML='<div class="loading-line">Loading your workspace…</div>';
   try{
-    if(profile?.role==='student'&&studentMaintenanceEnabled){studentMaintenanceScreen();return;}
+    if(profile?.role==='student'){
+      const {data:maintenance,error}=await supabase.from('settings').select('setting_value').eq('setting_key','student_portal_maintenance').maybeSingle();
+      if(error)throw error;
+      studentMaintenanceEnabled=maintenance?.setting_value===true;
+      if(studentMaintenanceEnabled){studentMaintenanceScreen();return;}
+      if(!student){
+        const {data:st,error:studentError}=await supabase.from('students').select('*').eq('profile_id',profile.id).maybeSingle();
+        if(studentError)throw studentError;
+        student=st;
+        if(!student){await supabase.auth.signOut();loginScreen('Your student record has not been linked yet. Please contact the committee.');return;}
+      }
+    }
     if(impersonation){
       const {data:maintenance,error}=await supabase.from('settings').select('setting_value').eq('setting_key','student_portal_maintenance').maybeSingle();
       if(error)throw error;
@@ -153,7 +158,7 @@ async function studentData(id){
 function metric(label,value,sub='',accent=''){return `<div class="metric ${accent}"><span>${label}</span><strong>${value}</strong><small>${sub}</small></div>`;}
 function studentMaintenanceScreen(){
  $('.content').innerHTML=`<div class="maintenance-screen"><div class="maintenance-icon">⚙</div><span class="eyebrow">STUDENT PORTAL</span><h2>Temporarily unavailable</h2><p>The student portal is temporarily under maintenance. Your account and payment records have not been changed.</p><p class="muted-text">Please check back later.</p><button class="small-button" id="maintenance-refresh">Check again</button></div>`;
- $('#maintenance-refresh').onclick=()=>loadUser();
+ $('#maintenance-refresh').onclick=()=>loadTab();
 }
 async function studentOverview(){
  const d=await studentData(student.id);const scheduled=d.owed;
