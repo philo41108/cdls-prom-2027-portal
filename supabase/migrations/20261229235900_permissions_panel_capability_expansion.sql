@@ -147,6 +147,10 @@ begin
  if v_target.role not in ('committee_member'::public.app_role,'super_admin'::public.app_role) then
    raise exception 'Only committee accounts can be deleted here';
  end if;
+ if public.current_app_role() is distinct from 'super_admin'::public.app_role
+    and v_target.role<>'committee_member'::public.app_role then
+   raise exception 'Committee members can delete only committee member accounts';
+ end if;
  if v_target.full_name is distinct from coalesce(p_confirm_name,'') then
    raise exception 'Typed name does not match';
  end if;
