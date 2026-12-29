@@ -1078,7 +1078,6 @@ async function auditPage(){
  content.addEventListener('click',async event=>{const b=event.target.closest('[data-retry-deletion]');if(!b)return;b.disabled=true;const {data,error}=await supabase.functions.invoke('admin-delete-student',{body:{audit_id:Number(b.dataset.retryDeletion)}});if(error||data?.status==='pending'){toast(data?.error||error?.message||'External cleanup remains pending.','error');b.disabled=false;return;}toast('External cleanup completed.');await auditPage();});
  await loadNext();
 }
- $('.content').querySelectorAll('[data-retry-deletion]').forEach(b=>b.addEventListener('click',async()=>{b.disabled=true;const {data,error}=await supabase.functions.invoke('admin-delete-student',{body:{audit_id:Number(b.dataset.retryDeletion)}});if(error||data?.status==='pending'){toast(data?.error||error?.message||'External cleanup remains pending.','error');b.disabled=false;return;}toast('External cleanup completed.');await auditPage();}));}
 
 if(SUPABASE_PUBLISHABLE_KEY==='REPLACE_WITH_SUPABASE_PUBLISHABLE_KEY'){
  app.innerHTML='<div class="config-error"><h2>Portal configuration required</h2><p>Add your Supabase publishable key in <code>src/config.js</code> before running the portal.</p></div>';
