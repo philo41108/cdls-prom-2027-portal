@@ -175,3 +175,35 @@ body.student-maintenance-mode .content{min-height:100svh!important;padding:clamp
  .content form#individual-payment-form button,
  .content form#extra-charge-form button{white-space:normal;min-height:42px}
 }
+
+
+/* Students directory: seven-column financial standing table. */
+.student-directory-toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.student-standing-filter{display:flex;align-items:center;gap:6px;margin-left:auto}
+.filter-chip{border:1px solid var(--line);background:#fff;color:var(--muted);border-radius:999px;padding:7px 13px;font:600 12px inherit;cursor:pointer}
+.filter-chip.active{background:var(--ink);border-color:var(--ink);color:#fff}
+.student-directory-table{width:100%;min-width:1120px;table-layout:fixed;white-space:normal}
+.student-directory-table th,.student-directory-table td{padding:13px 12px;vertical-align:middle}
+.student-directory-table th:nth-child(1){width:24%}
+.student-directory-table th:nth-child(2),.student-directory-table th:nth-child(3),.student-directory-table th:nth-child(4){width:13%}
+.student-directory-table th:nth-child(5){width:14%}
+.student-directory-table th:nth-child(6){width:10%}
+.student-directory-table th:nth-child(7){width:13%}
+.student-directory-table th:first-child,.student-directory-table td:first-child{position:sticky;left:0;z-index:2;background:var(--panel,#fff);box-shadow:1px 0 0 var(--line)}
+.student-directory-table thead th:first-child{z-index:4}
+.student-directory-table td:first-child b{display:block}
+.student-directory-table td:first-child small{display:block;color:var(--muted);margin-top:3px}
+.student-directory-table .money-cell{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:650}
+@media(max-width:760px){
+ .student-directory-toolbar{align-items:stretch}
+ .student-standing-filter{margin-left:0;order:3;width:100%}
+ .student-directory-table{min-width:1120px}
+ .student-directory-table thead{display:table-header-group!important}
+ .student-directory-table tbody tr{display:table-row!important;padding:0}
+ .student-directory-table tbody td{display:table-cell!important;padding:10px 8px!important;border-bottom:1px solid var(--line)}
+ .student-directory-table tbody td:first-child{padding-bottom:10px!important}
+}
+
+/* Seven-column directory scrolls inside its clipped card; student identity stays pinned. */
+.student-directory-table-wrap{width:100%;max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;position:relative;border-radius:12px;}
+.student-directory-table-wrap table{margin:0;}
