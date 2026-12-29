@@ -343,14 +343,32 @@ async function studentDetail(id,rows){
  detail.querySelectorAll('[data-waive-student]').forEach(b=>b.onclick=async()=>{const v=await showPortalDialog({title:'Waive late fee',description:waiverDialogDescription(b),fields:[{name:'amount',label:'Amount to waive (EGP)',type:'number',min:'0.01',max:(Number(b.dataset.waivable||0)/100).toFixed(2),step:'0.01'},{name:'reason',label:'Reason for waiver'}],submitLabel:'Record waiver',danger:true});if(!v)return;const amount=Math.round(Number(v.amount)*100),waivable=Number(b.dataset.waivable||0);if(!Number.isFinite(amount)||amount<=0||amount>waivable){toast('Enter a waiver amount within the available late-fee balance.','error');return;}const {error}=await supabase.rpc('waive_obligation_amount',{p_obligation_id:b.dataset.waiveStudent,p_amount_minor:amount,p_reason:v.reason.trim()});if(error){toast(error.message,'error');return;}toast('Student late-fee waiver recorded.');await studentDetail(id,rows);});
   detail.querySelectorAll('[data-edit-extra-charge]').forEach(b=>b.onclick=async()=>{
   const current=Number(b.dataset.amountMinor||0);
-  const v=await showPortalDialog({title:'Edit extra charge amount',description:'Changing the amount does not change any payment or the student’s paid total. If the amount decreases, excess allocation is released to the student wallet. Available credit is then allocated oldest-first across outstanding obligations.',fields:[{name:'amount',label:'New amount (EGP)',type:'number',min:'0.01',step:'0.01',value:(current/100).toFixed(2)},{name:'reason',label:'Reason for amount change',required:true}],submitLabel:'Save amount'});
+  const v=await showPortalDialog({title:'Edit extra charge amount',description:'Changing the amount does not change any payment or the student’s paid total. Any released allocation returns to the student wallet and is reallocated oldest-first across outstanding obligations.',fields:[{name:'amount',label:'New amount (EGP)',type:'number',min:'0.01',step:'0.01',value:(current/100).toFixed(2)},{name:'reason',label:'Reason for amount change',required:true}],submitLabel:'Save amount'});
   if(!v)return;
-  const amount=Math.round(Number(v.amount)*100),reason=v.reason.trim();
-  if(!Number.isSafeInteger(amount)||amount<=0||!reason){toast('Enter a positive amount and a reason.','error');return;}
-  const {data,error}=await supabase.rpc('admin_update_student_extra_charge_amount',{p_obligation_id:b.dataset.editExtraCharge,p_amount_minor:amount,p_reason:reason});
-  if(error){toast(error.message,'error');return;}
-  toast(`Extra charge updated. ${money(data?.released_allocation_minor||0)} released; ${money(data?.reallocated_to_obligations_minor||0)} allocated oldest-first. Paid total unchanged.`);
-  await studentDetail(id,rows);
+  const amount=Math.round(Number(v.amount)*100),reason=String(v.reason||'').trim();
+  if(!Number.isSafeInteger(amount)||amount<=0||!reason){toast('Enter a positive amount and a reason for the change.','error');return;}
+  const label=b.textContent;
+  b.disabled=true;b.textContent='Saving…';
+  try{
+   const {data,error}=await supabase.rpc('admin_update_student_extra_charge_amount',{p_obligation_id:b.dataset.editExtraCharge,p_amount_minor:amount,p_reason:reason});
+   if(error){
+    const message=String(error.message||'').toLowerCase();
+    let friendly='We could not save this amount change. No changes were saved. Please try again; if the problem continues, contact a Super Admin.';
+    if(message.includes('reason is required'))friendly='Please enter a reason for this amount change.';
+    else if(message.includes('positive amount'))friendly='Enter a valid amount greater than zero.';
+    else if(message.includes('only an individual extra charge'))friendly='This item is not an editable extra charge. Refresh the student profile and try again.';
+    else if(message.includes('extra charge not found')||message.includes('student not found'))friendly='This student charge is no longer available. Refresh the student profile and try again.';
+    toast(friendly,'error');
+    return;
+   }
+   toast(`Extra charge updated. ${money(data?.released_allocation_minor||0)} released; ${money(data?.reallocated_to_obligations_minor||0)} allocated oldest-first. Paid total unchanged.`);
+   try{await studentDetail(id,rows);}
+   catch{toast('The amount was saved, but the profile could not refresh. Reload this student profile to see the updated balance.','error');}
+  }catch{
+   toast('We could not complete the amount change. No changes were saved. Check your connection and try again; if it continues, contact a Super Admin.','error');
+  }finally{
+   if(b.isConnected){b.disabled=false;b.textContent=label;}
+  }
  });
  detail.querySelectorAll('[data-remove-obligation]').forEach(b=>b.onclick=async()=>{
   const outstanding=Number(b.dataset.outstanding||0),allocated=Number(b.dataset.allocated||0),descendants=Number(b.dataset.descendants||0);
