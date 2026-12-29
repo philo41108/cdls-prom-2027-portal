@@ -117,7 +117,7 @@ Deno.serve(async (req: Request) => {
     console.error("admin-reset-student-password target lookup failed", targetError.message);
     return json({ error: "Could not verify the target account" }, 500);
   }
-  if (!target || target.role !== "student" || !target.email || !target.is_active) {
+  if (!target || target.role !== "student" || !target.email || (requestId && !target.is_active)) {
     return json({ error: "The selected account is not an active student account with an email address" }, 404);
   }
 
