@@ -112,6 +112,12 @@ for (const [label, passed] of routingChecks) {
 }
 
 
+const auditInsertStart = passwordResetFunction.indexOf('from("audit_logs").insert({');
+const auditInsertEnd = passwordResetFunction.indexOf('});', auditInsertStart);
+const auditInsert = passwordResetFunction.slice(auditInsertStart, auditInsertEnd);
+const resetUiStart = source.indexOf("$('#reset-student-password')");
+const resetUiEnd = source.indexOf("$('#individual-payment-form').onsubmit", resetUiStart);
+const resetUi = source.slice(resetUiStart, resetUiEnd);
 const passwordResetChecks = [
   ['server uses Supabase Auth admin recovery-link generation', passwordResetFunction.includes('auth.admin.generateLink') && passwordResetFunction.includes('type: "recovery"')],
   ['server does not set or disclose a generated temporary password', !passwordResetFunction.includes('updateUserById') && !passwordResetFunction.includes('temporaryPassword') && !passwordResetFunction.includes('temporary_password')],
@@ -119,10 +125,10 @@ const passwordResetChecks = [
   ['target must be a student with a linked student row', passwordResetFunction.includes('target.role !== "student"') && passwordResetFunction.includes('from("students")')],
   ['student is forced through the existing password-change gate', passwordResetFunction.includes('update({ must_change_password: true })') && source.includes("supabase.rpc('complete_password_change')")],
   ['link generation is recorded with actor and target in the audit log', passwordResetFunction.includes('action_key: "student_password_reset_link_generated"') && passwordResetFunction.includes('actor_user_id: actorId') && passwordResetFunction.includes('entity_id: userId')],
-  ['audit data never stores the bearer reset link', !passwordResetFunction.includes('action_link: actionLink') && !passwordResetFunction.includes('hashed_token')],
+  ['audit data never stores the bearer reset link', !auditInsert.includes('action_link') && !auditInsert.includes('hashed_token')],
   ['recovery link is returned only to the authenticated admin', passwordResetFunction.includes('action_link: actionLink') && passwordResetFunction.includes('SUPABASE_SERVICE_ROLE_KEY')],
   ['only super admins see the profile reset-link action', source.includes("profile?.role==='super_admin'?'<button class=\"small-button\" id=\"reset-student-password\">Generate reset link</button>':''")],
-  ['admin profile action copies the generated link rather than a password', source.includes('copyText:data.action_link') && source.includes('Copy reset link') && !source.includes('data.temporary_password')]
+  ['admin profile action copies the generated link rather than a password', resetUi.includes('copyText:data.action_link') && resetUi.includes('Copy reset link') && !resetUi.includes('data.temporary_password')]
 ];
 for (const [label, passed] of passwordResetChecks) {
   if (!passed) failures.push(`Password reset regression: ${label}`);
