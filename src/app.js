@@ -265,11 +265,11 @@ async function financePage(){
  const [rounds,payments,obligations,allocations]=await Promise.all([
   supabase.from('deposit_rounds').select('*').order('sequence_no'),
   allowed.view_financial_records?supabase.from('payments').select('*').order('payment_date',{ascending:false}).limit(100):Promise.resolve({data:[],error:null}),
-  allowed.view_financial_records?supabase.from('obligations').select('*').eq('obligation_type','late_fee').order('due_at',{ascending:false}):Promise.resolve({data:[],error:null}),
+  allowed.view_financial_records?supabase.from('obligations').select('*').order('due_at',{ascending:false}):Promise.resolve({data:[],error:null}),
   allowed.view_financial_records?supabase.from('payment_allocations').select('*'):Promise.resolve({data:[],error:null})
  ]);
  for(const x of [rounds,payments,obligations,allocations])if(x.error)throw x.error;
- const lateFees=allowed.view_financial_records? (await Promise.all((obligations.data||[]).map(async ob=>{
+ const lateFees=allowed.view_financial_records? (await Promise.all((obligations.data||[]).filter(ob=>ob.obligation_type==='late_fee').map(async ob=>{
    let dossier=dossierCache.get(ob.student_id)?.data;
    if(!dossier){const {data,error}=await supabase.rpc('admin_get_student_dossier',{p_student_id:ob.student_id});if(error)throw error;dossier=data;}
    const detail=(dossier?.obligations||[]).find(x=>x.obligation?.id===ob.id);
