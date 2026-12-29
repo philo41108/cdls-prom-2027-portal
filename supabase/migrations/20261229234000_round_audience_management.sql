@@ -337,10 +337,16 @@ declare
 begin
   select * into v_round from public.deposit_rounds where id=p_round_id;
   if not found then raise exception 'Deposit round not found'; end if;
-  select coalesce(array_agg(o.student_id order by o.student_id),'{}'::uuid[])
-    into v_member_ids
-  from public.obligations o
-  where o.deposit_round_id=p_round_id and o.obligation_type='instalment';
+  if v_round.audience_mode='all' then
+    select coalesce(array_agg(s.id order by s.id),'{}'::uuid[])
+      into v_member_ids
+    from public.students s where s.is_active;
+  else
+    select coalesce(array_agg(o.student_id order by o.student_id),'{}'::uuid[])
+      into v_member_ids
+    from public.obligations o
+    where o.deposit_round_id=p_round_id and o.obligation_type='instalment';
+  end if;
   return jsonb_build_object(
     'round_id',p_round_id,
     'audience_mode',v_round.audience_mode,
