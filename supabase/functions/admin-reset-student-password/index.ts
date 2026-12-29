@@ -1,7 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 
+const PORTAL_ORIGIN = "https://cdls-prom-2027-portal-live.vercel.app";
 const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Origin": PORTAL_ORIGIN,
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -10,13 +11,6 @@ const json = (data: unknown, status = 200) =>
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
-
-function temporaryPassword() {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
-  const bytes = new Uint8Array(24);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join("");
-}
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -45,7 +39,7 @@ Deno.serve(async (req: Request) => {
     .maybeSingle();
 
   if (actorError || !actor || actor.role !== "super_admin" || !actor.is_active || actor.must_change_password) {
-    return json({ error: "Only an active Super Admin can reset student passwords" }, 403);
+    return json({ error: "Only an active Super Admin can generate student password reset links" }, 403);
   }
 
   let body: { user_id?: unknown };
@@ -59,7 +53,7 @@ Deno.serve(async (req: Request) => {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId)) {
     return json({ error: "A valid student user_id is required" }, 400);
   }
-  if (userId === actorId) return json({ error: "You cannot use this action to reset your own password" }, 400);
+  if (userId === actorId) return json({ error: "This action is only available for student accounts" }, 400);
 
   const { data: target, error: targetError } = await admin
     .from("profiles")
@@ -68,9 +62,11 @@ Deno.serve(async (req: Request) => {
     .maybeSingle();
   if (targetError) {
     console.error("admin-reset-student-password target lookup failed", targetError.message);
-    return json({ error: "Could not verify the target account", detail: targetError.message, stage: "target_lookup" }, 500);
+    return json({ error: "Could not verify the target account" }, 500);
   }
-  if (!target || target.role !== "student") return json({ error: "The selected account is not a student account" }, 404);
+  if (!target || target.role !== "student" || !target.email) {
+    return json({ error: "The selected account is not a student account with an email address" }, 404);
+  }
 
   const { data: student, error: studentError } = await admin
     .from("students")
@@ -79,60 +75,75 @@ Deno.serve(async (req: Request) => {
     .maybeSingle();
   if (studentError) {
     console.error("admin-reset-student-password student lookup failed", studentError.message);
-    return json({ error: "Could not verify the student record", detail: studentError.message, stage: "student_lookup" }, 500);
+    return json({ error: "Could not verify the student record" }, 500);
   }
   if (!student) return json({ error: "No student record is linked to this account" }, 404);
 
-  const password = temporaryPassword();
+  // Supabase Auth creates the actual expiring, single-use recovery token.
+  // generateLink does not send an email; the action link is handed to the admin.
+  const { data: generated, error: generateError } = await admin.auth.admin.generateLink({
+    type: "recovery",
+    email: target.email,
+    options: { redirectTo: PORTAL_ORIGIN },
+  });
+  const actionLink = generated?.properties?.action_link;
+  if (generateError || !actionLink) {
+    console.error("admin-reset-student-password recovery link generation failed", {
+      code: generateError?.code ?? null,
+      message: generateError?.message ?? "No action link returned",
+    });
+    return json({ error: "Supabase could not generate a recovery link", detail: generateError?.message ?? "No action link returned" }, 502);
+  }
+
+  // The existing forced-password-change gate keeps the student out of the portal
+  // until they choose their own password after redeeming the recovery link.
   const { error: flagError } = await admin
     .from("profiles")
     .update({ must_change_password: true })
     .eq("id", userId);
   if (flagError) {
-    console.error("admin-reset-student-password flag update failed before password reset", { userId, message: flagError.message });
-    return json({ error: "Could not set the required password-change flag", detail: flagError.message, stage: "profile_flag_update" }, 500);
-  }
-
-  const { error: passwordError } = await admin.auth.admin.updateUserById(userId, { password });
-  if (passwordError) {
-    const { error: restoreError } = await admin
-      .from("profiles")
-      .update({ must_change_password: target.must_change_password })
-      .eq("id", userId);
-    console.error("admin-reset-student-password Auth update failed", {
-      userId,
-      message: passwordError.message,
-      flagRestoreError: restoreError?.message ?? null,
-    });
-    return json({
-      error: "Could not reset the student's password",
-      detail: passwordError.message,
-      stage: "auth_password_update",
-      flag_restored: !restoreError,
-      rollback_error: restoreError?.message,
-    }, 500);
+    console.error("admin-reset-student-password password-change flag update failed", flagError.message);
+    return json({ error: "Could not require a new password; no reset link was issued" }, 500);
   }
 
   const { error: auditError } = await admin.from("audit_logs").insert({
     actor_type: "user",
     actor_user_id: actorId,
-    action_key: "student_password_reset",
+    action_key: "student_password_reset_link_generated",
     entity_type: "profile",
     entity_id: userId,
     before_data: { must_change_password: target.must_change_password },
-    after_data: { must_change_password: true },
-    metadata: { source: "admin-reset-student-password", student_name: target.full_name },
+    after_data: { must_change_password: true, reset_link_generated: true },
+    metadata: {
+      source: "admin-reset-student-password",
+      reset_method: "supabase_admin_recovery_link",
+      student_name: target.full_name,
+      student_email: target.email,
+    },
   });
   if (auditError) {
-    console.error("admin-reset-student-password audit insert failed after password reset", { userId, message: auditError.message });
+    const { error: restoreError } = await admin
+      .from("profiles")
+      .update({ must_change_password: target.must_change_password })
+      .eq("id", userId);
+    console.error("admin-reset-student-password audit insert failed", {
+      message: auditError.message,
+      flagRestoreError: restoreError?.message ?? null,
+    });
+    return json({
+      error: "The reset link was not issued because its audit event could not be recorded",
+      audit_error: auditError.message,
+      rollback_error: restoreError?.message ?? null,
+    }, 500);
   }
 
+  // Never log or persist the bearer link/token. It is returned only to the
+  // authenticated Super Admin who requested it.
   return json({
     success: true,
     user_id: userId,
     email: target.email,
-    temporary_password: password,
+    action_link: actionLink,
     must_change_password: true,
-    audit_warning: auditError ? "Password reset succeeded, but the audit event could not be recorded." : undefined,
   });
 });
