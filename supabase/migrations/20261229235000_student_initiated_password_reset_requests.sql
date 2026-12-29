@@ -1,6 +1,7 @@
 -- Student-initiated password reset requests.
--- The student supplies only the student number and typed name. requested_at
--- is recorded by PostgreSQL when the request is received. Nothing is verified
+-- The student supplies only the typed student number, typed name and click
+-- timestamp. The timestamp is captured by the sign-in screen and remains an
+-- unverified claim. Nothing is verified
 -- here and no recovery link is created by this migration or submission RPC.
 
 begin;
@@ -51,7 +52,8 @@ grant select on table public.student_password_reset_requests to authenticated;
 
 create or replace function public.submit_student_password_reset_request(
   p_student_number text,
-  p_typed_name text
+  p_typed_name text,
+  p_pressed_at timestamptz
 )
 returns jsonb
 language plpgsql
@@ -64,12 +66,13 @@ begin
   if p_student_number is null
      or length(btrim(p_student_number)) not between 1 and 64
      or p_typed_name is null
-     or length(btrim(p_typed_name)) not between 1 and 160 then
+     or length(btrim(p_typed_name)) not between 1 and 160
+     or p_pressed_at is null then
     raise exception 'Enter your student number and name';
   end if;
 
-  insert into public.student_password_reset_requests(student_number,typed_name)
-  values(p_student_number,p_typed_name)
+  insert into public.student_password_reset_requests(student_number,typed_name,requested_at)
+  values(p_student_number,p_typed_name,p_pressed_at)
   on conflict (lower(btrim(student_number))) where status='pending'
   do nothing
   returning id into v_request_id;
@@ -191,8 +194,8 @@ begin
 end
 $function$;
 
-revoke all on function public.submit_student_password_reset_request(text,text) from public;
-grant execute on function public.submit_student_password_reset_request(text,text) to anon,authenticated;
+revoke all on function public.submit_student_password_reset_request(text,text,timestamptz) from public;
+grant execute on function public.submit_student_password_reset_request(text,text,timestamptz) to anon,authenticated;
 
 revoke all on function public.review_student_password_reset_request(uuid,text) from public,anon;
 grant execute on function public.review_student_password_reset_request(uuid,text) to authenticated;
