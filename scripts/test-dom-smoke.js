@@ -15,7 +15,7 @@ const elementMethods = new Set([
 const directDollarCall = /\$\(\s*(['"`])([^'"`]+)\1\s*\)\s*\.\s*([A-Za-z_$][\w$]*)\s*\(/g;
 for (const match of source.matchAll(directDollarCall)) {
   const method = match[3];
-  const line = source.slice(0, match.index).split('\\n').length;
+  const line = source.slice(0, match.index).split('\n').length;
   if (!elementMethods.has(method)) failures.push(`src/app.js:${line}: $('${match[2]}').${method}() is not an allowed DOM method`);
 }
 
@@ -31,7 +31,7 @@ for (const screen of requiredScreens) {
 }
 
 if (failures.length) {
-  console.error(failures.join('\\n'));
+  console.error(failures.join('\n'));
   process.exit(1);
 }
 console.log(`Dollar-helper DOM smoke check passed; ${requiredScreens.length} routed screen entry points found.`);
