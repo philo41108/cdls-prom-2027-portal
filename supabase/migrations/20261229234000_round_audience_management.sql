@@ -243,7 +243,12 @@ begin
     if cardinality(v_desired_ids)<>cardinality(p_student_ids) then
       raise exception 'Selected students must be active, unless they are already members being retained';
     end if;
+  elsif v_round.audience_mode='all' then
+    -- Saving an existing all-student round preserves its historical membership
+    -- snapshot. To add/remove individuals, switch it to Selected explicitly.
+    v_desired_ids:=v_current_ids;
   else
+    -- Switching a selected round back to Everyone includes all active students.
     select coalesce(array_agg(s.id order by s.id),'{}'::uuid[])
       into v_desired_ids
     from public.students s where s.is_active;
@@ -378,16 +383,10 @@ declare
 begin
   select * into v_round from public.deposit_rounds where id=p_round_id;
   if not found then raise exception 'Deposit round not found'; end if;
-  if v_round.audience_mode='all' then
-    select coalesce(array_agg(s.id order by s.id),'{}'::uuid[])
-      into v_member_ids
-    from public.students s where s.is_active;
-  else
-    select coalesce(array_agg(m.student_id order by m.student_id),'{}'::uuid[])
-      into v_member_ids
-    from public.deposit_round_audience_members m
-    where m.round_id=p_round_id;
-  end if;
+  select coalesce(array_agg(o.student_id order by o.student_id),'{}'::uuid[])
+    into v_member_ids
+  from public.obligations o
+  where o.deposit_round_id=p_round_id and o.obligation_type='instalment';
   return jsonb_build_object(
     'round_id',p_round_id,
     'audience_mode',v_round.audience_mode,
