@@ -32,14 +32,15 @@ for (const screen of requiredScreens) {
 
 
 // Paid late fees must remain actionable in both student-profile and finance views.
+const countText = (text, fragment) => text.split(fragment).length - 1;
 const waiverChecks = [
-  ['shared late-fee waiver balance helper', /function\\s+waivableLateFeeAmount\\s*\\(/.test(source)],
-  ['profile waiver visibility uses waivable balance', /waivable>0\\?\`<button class="small-button" data-waive-student/.test(source)],
-  ['finance waiver queue includes fully paid fees', /rows\\.filter\\(o=>o\\.waivable>0\\)/.test(source)],
+  ['shared late-fee waiver balance helper', source.includes('function waivableLateFeeAmount(')],
+  ['profile waiver visibility uses waivable balance', source.includes('waivable>0?\`<button class="small-button" data-waive-student')],
+  ['finance waiver queue includes fully paid fees', source.includes('rows.filter(o=>o.waivable>0)')],
   ['paid-fee dialog explains credit release', source.includes('This late fee is fully paid. Waiving it releases the allocated amount back to the student’s available credit.')],
-  ['both waiver dialogs cap amount to remaining waivable fee', (source.match(/max:\\(Number\\(b\\.dataset\\.waivable\\|\\|0\\)\\/100\\)\\.toFixed\\(2\\)/g)||[]).length===2],
-  ['both waiver handlers validate amount', (source.match(/amount>waivable/g)||[]).length===2],
-  ['finance queue no longer filters by outstanding amount', !/rows\\.filter\\(o=>o\\.remaining>0\\)/.test(source)]
+  ['both waiver dialogs cap amount to remaining waivable fee', countText(source, 'max:(Number(b.dataset.waivable||0)/100).toFixed(2)') === 2],
+  ['both waiver handlers validate amount', countText(source, 'amount>waivable') === 2],
+  ['finance queue no longer filters by outstanding amount', !source.includes('rows.filter(o=>o.remaining>0)')]
 ];
 for (const [label, passed] of waiverChecks) {
   if (!passed) failures.push(`Waiver visibility regression: ${label}`);
