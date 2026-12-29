@@ -151,3 +151,27 @@ body.student-maintenance-mode .content{min-height:100svh!important;padding:clamp
  .sidebar nav>.nav-item{flex:0 0 auto!important;flex-shrink:0!important;width:max-content!important;min-width:max-content!important;max-width:none!important;white-space:nowrap!important;overflow:visible!important}
  .sidebar nav>.nav-item .ui-icon{flex:0 0 18px!important}
 }
+
+
+/* Student profile actions need a single column at tablet widths: the
+   sidebar and profile card reduce usable width before the phone breakpoint. */
+@media (min-width:701px) and (max-width:1300px){
+ .content form#individual-payment-form,
+ .content form#extra-charge-form{
+  display:grid!important;
+  grid-template-columns:minmax(0,1fr)!important;
+  gap:12px!important;
+  align-items:stretch!important;
+ }
+ .content form#individual-payment-form>div,
+ .content form#individual-payment-form>button,
+ .content form#extra-charge-form>div,
+ .content form#extra-charge-form>button{
+  grid-column:1/-1!important;
+  min-width:0!important;
+  width:100%;
+  max-width:100%;
+ }
+ .content form#individual-payment-form button,
+ .content form#extra-charge-form button{white-space:normal;min-height:42px}
+}
