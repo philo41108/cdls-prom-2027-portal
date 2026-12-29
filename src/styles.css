@@ -80,3 +80,35 @@ select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='ht
 @media(min-width:520px) and (max-width:760px){
  .metrics-grid:not(.five-metrics){grid-template-columns:repeat(3,minmax(0,1fr))!important}
 }
+
+/* Batch B: one Lucide-style outline icon family across every workspace shell. */
+.ui-icon{display:block;flex:0 0 18px;width:18px;height:18px}
+.nav-item{display:flex;align-items:center;gap:11px}
+.nav-item .ui-icon{color:currentColor;opacity:.86}
+.proof-actions{display:flex;align-items:center;gap:9px;white-space:nowrap}
+.proof-actions .text-button{font-size:12px;padding:4px 0}
+.proof-actions .text-button+.text-button{border-left:1px solid var(--line);padding-left:9px}
+/* Maintenance replaces the student shell with a centred standalone screen. */
+body.student-maintenance-mode .sidebar,body.student-maintenance-mode .topbar{display:none!important}
+body.student-maintenance-mode .layout{display:block;min-height:100svh;background:var(--paper)}
+body.student-maintenance-mode .main{width:100%;min-width:0}
+body.student-maintenance-mode .content{min-height:100svh;display:grid;place-items:center;padding:28px 18px}
+.maintenance-screen{width:min(100%,560px);margin:auto;text-align:center;padding:42px 36px;background:#fff;border:1px solid var(--line);border-radius:24px;box-shadow:0 18px 60px rgba(20,35,65,.08)}
+.penguin-illustration{display:flex;justify-content:center;margin:0 auto 18px}
+.maintenance-screen h2{font-size:clamp(27px,5vw,36px);letter-spacing:-.04em;margin:10px 0 12px;color:var(--ink)}
+.maintenance-screen p{max-width:420px;margin:0 auto 10px;line-height:1.65;color:var(--muted)}
+.maintenance-screen .primary{margin-top:16px;min-width:160px}
+@media(max-width:520px){.maintenance-screen{padding:30px 20px;border-radius:20px}.penguin-illustration svg{width:156px;height:156px}}
+/* Form and modal controls stack at phone widths instead of overlapping. */
+@media(max-width:600px){
+ .content form.inline-form,.content form.finance-form,.content form.override-form,.content form.proof-form,.content form.settings-form{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:12px!important;align-items:stretch!important}
+ .content form.inline-form>*,.content form.finance-form>*,.content form.override-form>*,.content form.proof-form>*,.content form.settings-form>*{grid-column:1/-1!important;min-width:0!important;width:100%;max-width:100%}
+ .content form button,.content form input[type=submit]{width:100%;min-width:0;max-width:100%;white-space:normal;min-height:44px}
+ .content input:not([type=checkbox]):not([type=radio]),.content select,.content textarea{min-width:0;max-width:100%}
+ .content .wide-field{grid-column:1/-1!important}
+ .modal{width:min(100% - 24px,520px);max-width:calc(100vw - 24px);padding:20px}
+ .modal-actions{display:grid;grid-template-columns:1fr;gap:9px}
+ .modal-actions button{width:100%;min-width:0}
+ .detail-actions{flex-wrap:wrap;gap:8px}
+ .detail-actions button{max-width:100%;min-width:0}
+}
