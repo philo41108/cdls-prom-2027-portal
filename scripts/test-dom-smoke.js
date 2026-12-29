@@ -102,7 +102,7 @@ const routingChecks = [
   ['student directory search survives reload', source.includes("search.value=routeParams.get('search')||''") && source.includes("setRouteParam('search',e.target.value)")],
   ['student profile selection is shareable and restored', source.includes("navigateRoute('students',{student:b.dataset.detail})") && source.includes("const selectedId=routeParams.get('student')") && source.includes('await studentDetail(selectedId,students)')],
   ['closing a student profile clears its URL selection', source.includes("setRouteParam('student',null)")],
-  ['proof status filter survives reload', source.includes("routeParams.get('status')") && source.includes("setRouteParam('status',e.target.value==='all'?null:e.target.value)")],
+  ['proof status filter survives reload and participates in browser history', source.includes("routeParams.get('status')") && source.includes("setRouteParam('status',e.target.value==='all'?null:e.target.value,{replace:false})")],
   ['selected payment obligation survives reload', source.includes("routeParams.get('obligation')") && source.includes("navigateRoute('payments',{obligation:b.dataset.payObligation})")],
   ['hash route access is checked against the current role and permissions', source.includes('function canAccessTab(') && source.includes('if(!canAccessTab(activeTab))')]
 ];
