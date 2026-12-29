@@ -24,5 +24,6 @@ assert.match(app,/Type the full name exactly/,"UI must ask for exact full-name c
 assert.match(app,/Reason for deleting this account/,"UI must collect the reason");
 assert.match(app,/u\.id===session\.user\.id\?'<span class="tag muted">Current account/,"UI must not offer deletion for the signed-in account");
 assert.match(app,/The profile record is removed as well/,"UI must disclose that the profile is removed");
+assert.match(app,/data-role=/,"UI must include account type in the deletion preview");
 assert.match(app,/actor_name\|\|'Former account \/ system'/,"audit screen must display the stored actor name");
 console.log("Committee account deletion static guardrail checks passed.");
