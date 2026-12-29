@@ -22,9 +22,10 @@ Deno.serve(async(req:Request)=>{
  if(jobError||!job?.success)return json({error:jobError?.message||"Could not begin committee account deletion"},400);
  const {error:deleteError}=await admin.auth.admin.deleteUser(job.auth_user_id);
  if(deleteError){
-  await admin.from("audit_logs").update({metadata:{auth_deletion_pending:true,auth_deletion_error:deleteError.message,full_name:job.full_name,email:job.email}}).eq("id",job.audit_id);
-  return json({error:"Account access was disabled, but Auth deletion is pending. Retry from the Audit log.",audit_id:job.audit_id,detail:deleteError.message},500);
+  const {error:restoreError}=await admin.from("profiles").update({is_active:true,updated_at:new Date().toISOString()}).eq("id",job.auth_user_id);
+  const {error:auditError}=await admin.from("audit_logs").update({metadata:{auth_deletion_pending:false,auth_deleted:false,deletion_failed:true,auth_deletion_error:deleteError.message,profile_restored:!restoreError,full_name:job.full_name,email:job.email}}).eq("id",job.audit_id);
+  return json({error:restoreError?"Auth deletion failed and profile reactivation also failed":"Auth deletion failed; account was reactivated so it remains accessible and can be retried",audit_id:job.audit_id,detail:deleteError.message,audit_update_error:auditError?.message,profile_restore_error:restoreError?.message},500);
  }
- await admin.from("audit_logs").update({metadata:{auth_deletion_pending:false,auth_deleted:true,full_name:job.full_name,email:job.email}}).eq("id",job.audit_id);
- return json({success:true,audit_id:job.audit_id,profile_retained:true});
+ const {error:auditError}=await admin.from("audit_logs").update({metadata:{auth_deletion_pending:false,auth_deleted:true,full_name:job.full_name,email:job.email}}).eq("id",job.audit_id);
+ return json({success:true,audit_id:job.audit_id,profile_retained:true,audit_update_warning:auditError?.message||null});
 });
