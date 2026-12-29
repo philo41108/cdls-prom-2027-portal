@@ -669,7 +669,13 @@ async function accountsPage(){
     try{await navigator.clipboard.writeText('Email: '+data.email+'\nTemporary password: '+data.temporary_password);toast('Credentials copied.');}
     catch{toast('Clipboard access was unavailable.','error');}
    };
-   $('#close-credentials').onclick=async()=>{modal.innerHTML='';await accountsPage();};
+   $('#close-credentials').onclick=async()=>{
+    const backdrop=modal.querySelector('.modal-backdrop');
+    if(backdrop){backdrop.style.pointerEvents='none';backdrop.remove();}
+    modal.style.pointerEvents='none';
+    modal.remove();
+    await accountsPage();
+   };
   }catch(error){
    console.error('admin-create-account request did not return a readable response',error);
    toast('No readable response was received. Refreshing the account list. Do not retry until you confirm whether the account was created.','error');
