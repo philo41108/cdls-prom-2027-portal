@@ -7,12 +7,12 @@ select
  p.full_name,
  p.email,
  s.student_number,
- s.package_fee_minor,
  s.is_active,
  p.is_active as profile_active,
  coalesce(pay.net_paid_minor,0)::bigint as net_paid_minor,
  coalesce(obl.outstanding_minor,0)::bigint as outstanding_minor,
- coalesce(obl.obligation_count,0)>0 as has_obligations
+ coalesce(obl.obligation_count,0)>0 as has_obligations,
+ s.package_fee_minor
 from public.students s
 join public.profiles p on p.id=s.profile_id
 left join lateral (
