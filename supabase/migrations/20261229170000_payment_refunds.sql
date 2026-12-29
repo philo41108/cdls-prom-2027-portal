@@ -4,7 +4,8 @@ create table if not exists public.payment_refunds (
  student_id uuid not null references public.students(id) on delete restrict,
  amount_minor bigint not null check (amount_minor>0),
  reason text not null check (length(trim(reason))>0),
- recorded_by uuid not null references public.profiles(id) on delete restrict,
+ recorded_by uuid references public.profiles(id) on delete set null,
+ recorded_by_name text not null,
  created_at timestamptz not null default now()
 );
 create index if not exists payment_refunds_student_created_idx on public.payment_refunds(student_id,created_at desc);
@@ -44,8 +45,9 @@ begin
  if p_amount_minor>v_payment.amount_minor-v_refunded then
    raise exception 'Refund exceeds remaining refundable amount';
  end if;
- insert into public.payment_refunds(payment_id,student_id,amount_minor,reason,recorded_by)
- values(v_payment.id,v_payment.student_id,p_amount_minor,trim(p_reason),v_actor)
+ insert into public.payment_refunds(payment_id,student_id,amount_minor,reason,recorded_by,recorded_by_name)
+ select v_payment.id,v_payment.student_id,p_amount_minor,trim(p_reason),v_actor,p.full_name
+ from public.profiles p where p.id=v_actor
  returning id into v_refund_id;
  perform public.write_audit(
   'payment_refund_recorded','payment_refund',v_refund_id::text,trim(p_reason),null,
