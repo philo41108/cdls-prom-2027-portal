@@ -6,7 +6,7 @@ const money = (minor=0) => new Intl.NumberFormat('en-EG',{style:'currency',curre
 const date = (v) => v ? new Date(v+'T00:00:00').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}) : '—';
 const esc = (v='') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const app = $('#app');
-let supabase, session, profile, student, activeTab='overview', currentStudentDetail=null, impersonation=null, permissionCache={}, studentMaintenanceEnabled=false;
+let supabase, session, profile, student, activeTab='overview', currentStudentDetail=null, impersonation=null, permissionCache={}, studentMaintenanceEnabled=false, paymentIntent=null;
 
 function toast(message, kind='ok') { const el=$('#toast'); if(!el) return; el.textContent=message; el.className=`toast show ${kind}`; setTimeout(()=>el.classList.remove('show'),3200); }
 function portalDialogRoot(){let root=$('#portal-dialog-root');if(!root){root=document.createElement('div');root.id='portal-dialog-root';document.body.appendChild(root);}return root;}
@@ -134,7 +134,9 @@ function orderedDossierObligations(items){
     byParent.get(parent).push(item);
   }
   const parents=items.filter(item=>item.obligation?.obligation_type==='instalment').sort((a,b)=>String(a.obligation.due_at).localeCompare(String(b.obligation.due_at)));
-  return parents.flatMap(parent=>[parent,...(byParent.get(parent.obligation.id)||[]).map(item=>({...item,is_nested_fee:true,parent_description:parent.obligation.description}))]);
+  const rows=parents.flatMap(parent=>[parent,...(byParent.get(parent.obligation.id)||[]).map(item=>({...item,is_nested_fee:true,parent_description:parent.obligation.description}))]);
+  const included=new Set(rows.map(item=>item.obligation?.id));
+  return [...rows,...items.filter(item=>item.obligation?.obligation_type!=='late_fee'&&!included.has(item.obligation?.id)).sort((a,b)=>String(a.obligation?.due_at).localeCompare(String(b.obligation?.due_at)))];
 }
 async function studentData(id){
   const {data:ledgerRows,error:ledgerError}=await supabase.rpc('get_student_money_ledger',{p_student_id:id});
