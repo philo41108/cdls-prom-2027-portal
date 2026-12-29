@@ -112,7 +112,7 @@ begin
   perform public.allocate_student_credit_oldest_first_internal(v_payment.student_id);
   return v_reversal;
 end
-$function$
+$function$;
 
 
 CREATE OR REPLACE FUNCTION private.reconcile_student_late_fees(p_student_id uuid)
@@ -224,7 +224,7 @@ begin
     perform public.allocate_student_credit_oldest_first_internal(p_student_id);
   end if;
 end
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION public.get_student_money_ledger(p_student_id uuid DEFAULT NULL::uuid)
  RETURNS TABLE(student_id uuid, student_number text, balance_minor bigint, ledger jsonb)
@@ -403,7 +403,7 @@ begin
   left join grouped g on g.sid=s.id
   order by s.student_number;
 end
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION public.admin_delete_deposit_round(p_round_id uuid, p_reason text DEFAULT 'Deposit round deleted'::text)
  RETURNS jsonb
