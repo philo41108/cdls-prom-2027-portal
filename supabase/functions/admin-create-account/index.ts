@@ -10,7 +10,8 @@ Deno.serve(async(req:Request)=>{
  const url=Deno.env.get("SUPABASE_URL"),serviceKey=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
  if(!url||!serviceKey)return json({error:"Server configuration is incomplete"},500);
  const admin=createClient(url,serviceKey,{auth:{autoRefreshToken:false,persistSession:false,detectSessionInUrl:false}});
- // All privileged database operations, including enrolment and rollback, use this service-role client.\n const serviceDb=admin;
+
+ const serviceDb=admin;
  const {data:authData,error:authError}=await admin.auth.getUser(token);
  if(authError||!authData.user)return json({error:"Invalid session"},401);
  const actorId=authData.user.id;
