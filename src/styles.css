@@ -256,3 +256,8 @@ body.student-maintenance-mode .content{min-height:100svh!important;padding:clamp
 .content :is(.panel,.panel-head,.toolbar,.welcome-row,.section-grid,.metrics-grid,.inline-form,.finance-form,.override-form,.proof-form,.proof-fields,.detail-actions,.proof-actions,.student-directory-toolbar){min-width:0;max-width:100%}
 .content .inline-form>div{min-width:0}
 
+
+/* Extend-deadlines action: keep its label intact and place it below the fields at tablet widths. */
+#global-extension-form{flex-wrap:wrap}
+#global-extension-form button{white-space:nowrap}
+@media(max-width:800px){#global-extension-form button{flex:0 0 100%}}
