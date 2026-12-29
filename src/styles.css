@@ -255,3 +255,12 @@ body.student-maintenance-mode .content{min-height:100svh!important;padding:clamp
 .content :is(.panel-head,.toolbar,.welcome-row,.section-grid,.metrics-grid,.inline-form,.finance-form,.override-form,.proof-form,.proof-fields,.detail-actions,.proof-actions,.student-directory-toolbar,.permission-default-cell)>*{min-width:0;max-width:100%}
 .content :is(.panel,.panel-head,.toolbar,.welcome-row,.section-grid,.metrics-grid,.inline-form,.finance-form,.override-form,.proof-form,.proof-fields,.detail-actions,.proof-actions,.student-directory-toolbar){min-width:0;max-width:100%}
 .content .inline-form>div{min-width:0}
+
+
+/* Finance action layout: button labels stay on one line and narrow form rows wrap. */
+.content button{white-space:nowrap!important}
+.content form.inline-form{flex-wrap:wrap}
+.content form.inline-form>div{flex:1 1 220px;min-width:220px}
+.content form#individual-payment-form button,
+.content form#extra-charge-form button{white-space:nowrap!important}
+.detail-panel #extra-charge-form + .detail-actions{margin-top:16px}
