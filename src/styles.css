@@ -155,7 +155,7 @@ body.student-maintenance-mode .content{min-height:100svh!important;padding:clamp
 
 /* Student profile actions need a single column at tablet widths: the
    sidebar and profile card reduce usable width before the phone breakpoint. */
-@media (min-width:701px) and (max-width:1300px){
+@media (min-width:701px){
  .content form#individual-payment-form,
  .content form#extra-charge-form{
   display:grid!important;
