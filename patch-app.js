@@ -48,4 +48,9 @@ if(/\b(confirm|alert)\s*\(/.test(s))throw Error('Native confirm/alert remains');
 // String.raw preserves escape characters; remove the escapes used only to nest template literals in this patch source.
 const slash=String.fromCharCode(92); s=s.split(slash+'`').join('`').split(slash+'${').join('${');
 fs.writeFileSync(path,s);
+const cssPath='cdls-prom-portal/src/styles.css';
+let css=fs.readFileSync(cssPath,'utf8');
+const mobileFix='\n@media(max-width:700px){.login-wrap{grid-template-columns:1fr;min-height:100svh}.login-card{width:min(420px,calc(100% - 36px));padding:34px 0}.login-brand{padding-bottom:42px}.login-aside{display:none}.content{overflow-x:hidden}.panel{padding:16px}.table-wrap{max-width:100%}.metrics-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metric{padding:15px 13px}.metric strong{font-size:19px}.section-grid{grid-template-columns:minmax(0,1fr)}}\n';
+if(!css.includes('.login-wrap{grid-template-columns:1fr;min-height:100svh}'))css+=mobileFix;
+fs.writeFileSync(cssPath,css);
 console.log('patched app.js; prompt()=0; confirm()=0; alert()=0; ledger credit RPC='+(s.includes("rpc('student_available_credit')")?'present':'not found'));
