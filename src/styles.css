@@ -152,7 +152,7 @@ body.student-maintenance-mode .content{min-height:100svh!important;padding:clamp
 
 /* 390px navigation correction: preserve each tab's intrinsic label width. */
 @media(max-width:760px){
- .sidebar nav{display:flex!important;flex-wrap:nowrap!important;justify-content:flex-start!important;overflow-x:auto!important;overflow-y:hidden!important;max-width:100%!important;min-width:0!important;gap:6px!important}
+ .sidebar nav{display:flex!important;flex-wrap:wrap!important;justify-content:flex-start!important;overflow-x:auto!important;overflow-y:hidden!important;max-width:100%!important;min-width:0!important;gap:6px!important}
  .sidebar nav>.nav-item{flex:0 0 auto!important;flex-shrink:0!important;width:max-content!important;min-width:max-content!important;max-width:none!important;white-space:nowrap!important;overflow:visible!important}
  .sidebar nav>.nav-item .ui-icon{flex:0 0 18px!important}
 }
