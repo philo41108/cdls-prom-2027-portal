@@ -24,7 +24,7 @@ Deno.serve(async(req:Request)=>{
  if(role==="student"&&!studentNumber)return json({error:"Student number is required for student accounts"},400);
  if(role==="student"&&(!Number.isSafeInteger(packageFee)||packageFee<=0))return json({error:"Invalid package fee"},400);
  let userId:string|null=null,profileInserted=false,studentInserted=false;
- const rollback=async()=>{const failures:string[]=[];if(studentInserted&&userId){const {error}=await admin.from("students").delete().eq("profile_id",userId);if(error)failures.push("student row: "+error.message);}if(profileInserted&&userId){const {error}=await admin.from("profiles").delete().eq("id",userId);if(error)failures.push("profile row: "+error.message);}if(userId){const {error}=await admin.auth.admin.deleteUser(userId);if(error)failures.push("Auth user: "+error.message);}return failures;};
+ const rollback=async()=>{const failures:string[]=[];if(studentInserted&&userId){const {data:student}=await admin.from("students").select("id").eq("profile_id",userId).maybeSingle();if(student){const {error}=await admin.from("obligations").delete().eq("student_id",student.id);if(error)failures.push("student obligations: "+error.message);}const {error}=await admin.from("students").delete().eq("profile_id",userId);if(error)failures.push("student row: "+error.message);}if(profileInserted&&userId){const {error}=await admin.from("profiles").delete().eq("id",userId);if(error)failures.push("profile row: "+error.message);}if(userId){const {error}=await admin.auth.admin.deleteUser(userId);if(error)failures.push("Auth user: "+error.message);}return failures;};
  try{
   const password=temporaryPassword();
   const {data:created,error:createError}=await admin.auth.admin.createUser({email,password,email_confirm:true});
@@ -33,7 +33,18 @@ Deno.serve(async(req:Request)=>{
   const {error:profileError}=await admin.from("profiles").insert({id:userId,full_name:fullName,email,role,is_active:true,must_change_password:true});
   if(profileError)throw Object.assign(new Error(profileError.message),{stage:"profile_insert",code:profileError.code});
   profileInserted=true;
-  if(role==="student"){const {error:studentError}=await admin.from("students").insert({profile_id:userId,student_number:studentNumber,package_fee_minor:packageFee,is_active:true});if(studentError)throw Object.assign(new Error(studentError.message),{stage:"student_insert",code:studentError.code});studentInserted=true;}
+  if(role==="student"){
+   const {data:student,error:studentError}=await admin.from("students").insert({profile_id:userId,student_number:studentNumber,package_fee_minor:packageFee,is_active:true}).select("id").single();
+   if(studentError||!student)throw Object.assign(new Error(studentError?.message??"Student row was not returned"),{stage:"student_insert",code:studentError?.code});
+   studentInserted=true;
+   const {data:rounds,error:roundError}=await admin.from("deposit_rounds").select("id,name,amount_minor,due_at").order("sequence_no",{ascending:true});
+   if(roundError)throw Object.assign(new Error(roundError.message),{stage:"deposit_rounds_read",code:roundError.code});
+   if(rounds?.length){
+    const obligations=rounds.map((round:any)=>({student_id:student.id,deposit_round_id:round.id,obligation_type:"instalment",description:round.name,amount_minor:round.amount_minor,due_at:round.due_at,created_by:actorId}));
+    const {error:obligationError}=await admin.from("obligations").insert(obligations);
+    if(obligationError)throw Object.assign(new Error(obligationError.message),{stage:"deposit_obligations_insert",code:obligationError.code});
+   }
+  }
   const {error:auditError}=await admin.from("audit_logs").insert({actor_type:"user",actor_user_id:actorId,action_key:"account_created",entity_type:"profile",entity_id:userId,after_data:{full_name:fullName,email,role,student_number:role==="student"?studentNumber:null},metadata:{source:"admin-create-account",temporary_password_issued:true}});
   if(auditError)throw Object.assign(new Error(auditError.message),{stage:"audit_insert",code:auditError.code});
   return json({success:true,user_id:userId,email,full_name:fullName,role,temporary_password:password,must_change_password:true});
