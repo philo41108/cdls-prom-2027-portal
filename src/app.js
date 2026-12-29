@@ -99,11 +99,21 @@ async function studentData(id){
     supabase.from('payment_proofs').select('*').eq('student_id',id).order('submitted_at',{ascending:false})
   ]);
   for(const x of [o,p,a,w,proofs]) if(x.error) throw x.error;
-  const alloc=a.data||[],waivers=w.data||[];
-  const outstanding=(o.data||[]).map(ob=>{const paid=alloc.filter(x=>x.obligation_id===ob.id).reduce((s,x)=>s+Number(x.amount_minor),0);const waived=waivers.filter(x=>x.obligation_id===ob.id).reduce((s,x)=>s+Number(x.amount_minor),0);return {...ob,remaining:Math.max(0,Number(ob.amount_minor)-paid-waived),paid,waived};});
-  const paid=(p.data||[]).reduce((s,x)=>s+Number(x.amount_minor),0);
-  const credit=await supabase.rpc('student_available_credit').then(r=>{if(r.error)throw r.error;return r.data});
-  return {obligations:outstanding,payments:p.data||[],proofs:proofs.data||[],paid,credit,due:outstanding.reduce((s,x)=>s+x.remaining,0)};
+  const obligations=o.data||[],ids=new Set(obligations.map(x=>x.id)),alloc=(a.data||[]).filter(x=>ids.has(x.obligation_id)),waivers=(w.data||[]).filter(x=>ids.has(x.obligation_id));
+  const waiverIds=new Set(waivers.map(x=>x.id));
+  const {data:reinstatements,error:reinstatementError}=await supabase.from('obligation_waiver_reinstatements').select('*').in('waiver_id',[...waiverIds]);
+  if(reinstatementError)throw reinstatementError;
+  const reinstated=reinstatements||[];
+  const outstanding=obligations.map(ob=>{
+    const paid=alloc.filter(x=>x.obligation_id===ob.id).reduce((s,x)=>s+Number(x.amount_minor||0),0);
+    const waived=waivers.filter(x=>x.obligation_id===ob.id).reduce((s,x)=>s+Number(x.amount_minor||0),0)-reinstated.filter(x=>waivers.some(w=>w.id===x.waiver_id&&w.obligation_id===ob.id)).reduce((s,x)=>s+Number(x.amount_minor||0),0);
+    return {...ob,paid,waived,remaining:Math.max(0,Number(ob.amount_minor||0)-paid-waived)};
+  });
+  const paid=(p.data||[]).filter(x=>['confirmed','reversal'].includes(x.status)).reduce((s,x)=>s+Number(x.amount_minor||0),0);
+  const allocated=alloc.reduce((s,x)=>s+Number(x.amount_minor||0),0);
+  const credit=Math.max(0,paid-allocated);
+  const due=outstanding.reduce((s,x)=>s+x.remaining,0);
+  return {obligations:outstanding,payments:p.data||[],proofs:proofs.data||[],paid,credit,due,allocated,owed:outstanding.reduce((s,x)=>s+Number(x.amount_minor||0)-x.waived,0)};
 }
 function metric(label,value,sub='',accent=''){return `<div class="metric ${accent}"><span>${label}</span><strong>${value}</strong><small>${sub}</small></div>`;}
 async function studentOverview(){
