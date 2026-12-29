@@ -21,8 +21,8 @@ for (const match of source.matchAll(directDollarCall)) {
 
 // Ensure every routed workspace entry point exists before runtime navigation.
 const requiredScreens = [
-  'overviewPage','paymentsPage','studentsPage','proofsPage',
-  'financePage','accountsPage','settingsPage','auditPage'
+  'adminOverview','studentsPage','proofsPage','financePage',
+  'accountsPage','settingsPage','auditPage','studentOverview'
 ];
 for (const screen of requiredScreens) {
   if (!new RegExp(`function\\s+${screen}\\s*\\(`).test(source)) {
