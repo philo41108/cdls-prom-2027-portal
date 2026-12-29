@@ -280,4 +280,4 @@ td > :is(button,a){margin-block:2px}
 .finance-form input[type="date"]::-webkit-calendar-picker-indicator{margin-left:0;padding:0}
 
 /* Keep native date controls narrower than their finance form columns. */
-.finance-form input[type="date"],.finance-form input[type="datetime-local"],.inline-form input[type="date"]{width:170px;min-width:0;max-width:100%;flex:0 0 auto}
+.finance-form input[type="date"],.finance-form input[type="datetime-local"],.inline-form input[type="date"]{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
