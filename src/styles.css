@@ -53,3 +53,15 @@ select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='ht
 }
 
 .avatar-menu-wrap{position:relative}.avatar-menu{position:absolute;right:0;top:calc(100% + 10px);width:220px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 36px #17203324;padding:8px;z-index:30}.avatar-menu[hidden]{display:none}.avatar-menu-user{padding:9px 10px 12px;border-bottom:1px solid var(--line);margin-bottom:6px;min-width:0}.avatar-menu-user b,.avatar-menu-user small{display:block;overflow-wrap:anywhere}.avatar-menu-user b{font-size:12px;color:var(--ink)}.avatar-menu-user small{font-size:10px;color:var(--muted);margin-top:4px}.avatar-menu-signout{width:100%;text-align:left;border:0;background:#fff;color:#b33b42;padding:10px;border-radius:8px;font-weight:700;font-size:12px;cursor:pointer}.avatar-menu-signout:hover{background:#fff1f1}.mobile-account{display:none!important}@media(max-width:760px){.sidebar{padding-bottom:10px}.topbar{height:78px}.content{padding-top:22px}.content .table-wrap{display:block;width:100%;max-width:100%;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;touch-action:pan-x}.content .table-wrap table{width:max-content;min-width:680px}.content .table-wrap th,.content .table-wrap td{white-space:nowrap}.metrics-grid .metric{min-width:0}.metrics-grid .metric strong{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}}
+/* Student directory: compact two-line rows on narrow screens; no clipped fee values */
+@media(max-width:700px){
+ .content .student-directory-table{width:100%;min-width:0!important;table-layout:fixed;white-space:normal}
+ .content .student-directory-table thead{display:none}
+ .content .student-directory-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;column-gap:10px;border-bottom:1px solid #f0f2f6;padding:10px 0}
+ .content .student-directory-table tbody td{display:block;min-width:0!important;padding:5px 0;border:0;white-space:normal;overflow-wrap:anywhere}
+ .content .student-directory-table tbody td:first-child{grid-column:1/-1;padding-bottom:7px}
+ .content .student-directory-table tbody td:nth-child(2){grid-column:1;grid-row:2;font-weight:700;color:#253047}
+ .content .student-directory-table tbody td:nth-child(3){grid-column:2;grid-row:2}
+ .content .student-directory-table tbody td:nth-child(4){grid-column:3;grid-row:2}
+ .content .student-directory-table td .small-button{white-space:nowrap;padding:7px 8px;font-size:10px}
+}
