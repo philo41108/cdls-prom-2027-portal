@@ -11,6 +11,9 @@ const json = (data: unknown, status = 200) =>
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+const isUuid = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -31,6 +34,18 @@ Deno.serve(async (req: Request) => {
   const { data: authData, error: authError } = await admin.auth.getUser(token);
   if (authError || !authData.user) return json({ error: "Invalid session" }, 401);
 
+  let body: { user_id?: unknown; request_id?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return json({ error: "Invalid JSON body" }, 400);
+  }
+
+  const requestMode = body.request_id !== undefined;
+  if (requestMode === (body.user_id !== undefined)) {
+    return json({ error: "Provide exactly one of request_id or user_id" }, 400);
+  }
+
   const actorId = authData.user.id;
   const { data: actor, error: actorError } = await admin
     .from("profiles")
@@ -38,22 +53,60 @@ Deno.serve(async (req: Request) => {
     .eq("id", actorId)
     .maybeSingle();
 
-  if (actorError || !actor || actor.role !== "super_admin" || !actor.is_active || actor.must_change_password) {
-    return json({ error: "Only an active Super Admin can generate student password reset links" }, 403);
+  if (actorError || !actor || !actor.is_active || actor.must_change_password) {
+    return json({ error: "An active committee session is required" }, 403);
   }
 
-  let body: { user_id?: unknown };
-  try {
-    body = await req.json();
-  } catch {
-    return json({ error: "Invalid JSON body" }, 400);
-  }
+  let userId: string;
+  let requestId: string | null = null;
 
-  const userId = typeof body.user_id === "string" ? body.user_id.trim() : "";
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId)) {
-    return json({ error: "A valid student user_id is required" }, 400);
+  if (requestMode) {
+    if (!isUuid(body.request_id) || !["super_admin", "committee_member"].includes(actor.role)) {
+      return json({ error: "A valid approved reset request is required" }, 403);
+    }
+    requestId = body.request_id;
+
+    // The review RPC is the authorization gate. Only the committee member who
+    // approved this request can generate its link, and only once.
+    const { data: resetRequest, error: requestError } = await admin
+      .from("student_password_reset_requests")
+      .select("id,status,reviewed_by,resolved_student_id,reset_link_generated_at")
+      .eq("id", requestId)
+      .maybeSingle();
+
+    if (requestError) {
+      console.error("admin-reset-student-password request lookup failed", requestError.message);
+      return json({ error: "Could not verify the approved reset request" }, 500);
+    }
+    if (!resetRequest || resetRequest.status !== "approved" || resetRequest.reviewed_by !== actorId) {
+      return json({ error: "This request has not been approved by your account" }, 403);
+    }
+    if (resetRequest.reset_link_generated_at) {
+      return json({ error: "A reset link was already generated for this request. It is shown only once." }, 409);
+    }
+    if (!resetRequest.resolved_student_id) {
+      return json({ error: "The approved request has no linked student record" }, 409);
+    }
+
+    const { data: student, error: studentError } = await admin
+      .from("students")
+      .select("id,profile_id,is_active")
+      .eq("id", resetRequest.resolved_student_id)
+      .maybeSingle();
+
+    if (studentError || !student || !student.profile_id || !student.is_active) {
+      console.error("admin-reset-student-password approved student lookup failed", studentError?.message ?? "Student unavailable");
+      return json({ error: "The approved student account is no longer available" }, 404);
+    }
+    userId = student.profile_id;
+  } else {
+    if (actor.role !== "super_admin") {
+      return json({ error: "Only an active Super Admin can generate an administrator-initiated reset link" }, 403);
+    }
+    if (!isUuid(body.user_id)) return json({ error: "A valid student user_id is required" }, 400);
+    userId = body.user_id;
+    if (userId === actorId) return json({ error: "This action is only available for student accounts" }, 400);
   }
-  if (userId === actorId) return json({ error: "This action is only available for student accounts" }, 400);
 
   const { data: target, error: targetError } = await admin
     .from("profiles")
@@ -64,24 +117,22 @@ Deno.serve(async (req: Request) => {
     console.error("admin-reset-student-password target lookup failed", targetError.message);
     return json({ error: "Could not verify the target account" }, 500);
   }
-  if (!target || target.role !== "student" || !target.email) {
-    return json({ error: "The selected account is not a student account with an email address" }, 404);
+  if (!target || target.role !== "student" || !target.email || !target.is_active) {
+    return json({ error: "The selected account is not an active student account with an email address" }, 404);
   }
 
-  const { data: student, error: studentError } = await admin
+  const { data: studentLink, error: studentLinkError } = await admin
     .from("students")
     .select("id")
     .eq("profile_id", userId)
     .maybeSingle();
-  if (studentError) {
-    console.error("admin-reset-student-password student lookup failed", studentError.message);
+  if (studentLinkError) {
+    console.error("admin-reset-student-password student lookup failed", studentLinkError.message);
     return json({ error: "Could not verify the student record" }, 500);
   }
-  if (!student) return json({ error: "No student record is linked to this account" }, 404);
+  if (!studentLink) return json({ error: "No student record is linked to this account" }, 404);
 
-  // Supabase Auth creates the actual expiring, single-use recovery token.
-  // We share its hash in the portal URL fragment and redeem it only after an
-  // explicit button press. Link-preview crawlers cannot redeem URL fragments.
+  // generateLink creates a recovery token but does not send an email.
   const { data: generated, error: generateError } = await admin.auth.admin.generateLink({
     type: "recovery",
     email: target.email,
@@ -95,8 +146,6 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Supabase could not generate a recovery link", detail: generateError?.message ?? "No hashed recovery token returned" }, 502);
   }
 
-  // The existing forced-password-change gate keeps the student out of the portal
-  // until they choose their own password after redeeming the recovery link.
   const { error: flagError } = await admin
     .from("profiles")
     .update({ must_change_password: true })
@@ -104,6 +153,23 @@ Deno.serve(async (req: Request) => {
   if (flagError) {
     console.error("admin-reset-student-password password-change flag update failed", flagError.message);
     return json({ error: "Could not require a new password; no reset link was issued" }, 500);
+  }
+
+  if (requestId) {
+    const { data: claimedRequest, error: claimError } = await admin
+      .from("student_password_reset_requests")
+      .update({ reset_link_generated_at: new Date().toISOString() })
+      .eq("id", requestId)
+      .eq("status", "approved")
+      .eq("reviewed_by", actorId)
+      .is("reset_link_generated_at", null)
+      .select("id")
+      .maybeSingle();
+
+    if (claimError || !claimedRequest) {
+      console.error("admin-reset-student-password request claim failed", claimError?.message ?? "Request already claimed");
+      return json({ error: "A reset link was already generated or this request is no longer available" }, 409);
+    }
   }
 
   const { error: auditError } = await admin.from("audit_logs").insert({
@@ -115,36 +181,37 @@ Deno.serve(async (req: Request) => {
     before_data: { must_change_password: target.must_change_password },
     after_data: { must_change_password: true, reset_link_generated: true },
     metadata: {
-      source: "admin-reset-student-password",
+      source: requestId ? "student-password-reset-request" : "admin-reset-student-password",
       reset_method: "supabase_admin_recovery_link",
+      request_id: requestId,
       student_name: target.full_name,
       student_email: target.email,
     },
   });
   if (auditError) {
-    const { error: restoreError } = await admin
-      .from("profiles")
-      .update({ must_change_password: target.must_change_password })
-      .eq("id", userId);
+    const [restoreProfile, restoreRequest] = await Promise.all([
+      admin.from("profiles").update({ must_change_password: target.must_change_password }).eq("id", userId),
+      requestId
+        ? admin.from("student_password_reset_requests").update({ reset_link_generated_at: null }).eq("id", requestId).eq("reviewed_by", actorId)
+        : Promise.resolve({ error: null }),
+    ]);
     console.error("admin-reset-student-password audit insert failed", {
       message: auditError.message,
-      flagRestoreError: restoreError?.message ?? null,
+      profileRestoreError: restoreProfile.error?.message ?? null,
+      requestRestoreError: restoreRequest.error?.message ?? null,
     });
     return json({
       error: "The reset link was not issued because its audit event could not be recorded",
       audit_error: auditError.message,
-      rollback_error: restoreError?.message ?? null,
+      rollback_error: restoreProfile.error?.message ?? restoreRequest.error?.message ?? null,
     }, 500);
   }
 
-  // The URL is only a portal wrapper. The bearer credential itself is the
-  // Supabase-generated hashed token, which verifyOtp will enforce as expiring
-  // and single-use. It is placed in the fragment so previews never redeem it.
   const resetUrl = new URL(PORTAL_ORIGIN);
   resetUrl.hash = "reset-password?" + new URLSearchParams({ token_hash: hashedToken }).toString();
 
   // Never log or persist the bearer token. It is returned only to the
-  // authenticated Super Admin who requested it.
+  // authenticated administrator or approving committee member, once.
   return json({
     success: true,
     user_id: userId,
