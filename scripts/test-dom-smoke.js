@@ -153,7 +153,7 @@ for (const [label, passed] of permissionCapabilityChecks) {
 // Student-facing and dossier credit must share one calculation.
 const creditHelper = 'function studentAvailableCreditMinor(paidMinor,allocatedMinor,refundedMinor){return Math.max(0,Number(paidMinor||0)-Number(allocatedMinor||0)-Number(refundedMinor||0));}';
 const creditCallCount = source.split('studentAvailableCreditMinor(').length - 1;
-const duplicatedCreditExpression = source.includes('Math.max(0,paid-allocated-refunded');
+const duplicatedCreditExpression = Boolean(source.includes('Math.max(0,paid-allocated-refunded'));
 if (!source.includes(creditHelper) || creditCallCount !== 3 || duplicatedCreditExpression) {
   failures.push('student and dossier available credit share one calculation');
 }
