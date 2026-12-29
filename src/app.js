@@ -7,7 +7,53 @@ const date = (v) => v ? new Date(v+'T00:00:00').toLocaleDateString('en-GB',{day:
 const esc = (v='') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const app = $('#app');
 let supabase, session, profile, student, activeTab='overview', currentStudentDetail=null, impersonation=null, permissionCache={}, studentMaintenanceEnabled=false, paymentIntent=null;
+let routeParams=new URLSearchParams();
 const paymentProofById=new Map();
+const ROUTE_TABS=new Set(['overview','payments','students','proofs','finance','accounts','settings','audit']);
+function canAccessTab(tab){
+ if(!ROUTE_TABS.has(tab)||!profile)return false;
+ if(tab==='overview')return true;
+ if(impersonation)return tab==='payments';
+ if(profile.role==='student')return tab==='payments';
+ if(tab==='students')return profile.role==='super_admin'||permissionCache.view_students===true;
+ if(tab==='proofs')return profile.role==='super_admin'||permissionCache.view_proofs===true;
+ if(tab==='finance')return profile.role==='super_admin'||['record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','view_financial_records'].some(k=>permissionCache[k]);
+ return ['accounts','settings','audit'].includes(tab)&&profile.role==='super_admin';
+}
+function readRoute(){
+ const raw=(window.location.hash||'').slice(1).replace(new RegExp('^/'),'');
+ const split=raw.indexOf('?');
+ const requested=(split<0?raw:raw.slice(0,split)).trim().toLowerCase();
+ routeParams=new URLSearchParams(split<0?'':raw.slice(split+1));
+ activeTab=ROUTE_TABS.has(requested)?requested:'overview';
+ paymentIntent=activeTab==='payments'?routeParams.get('obligation'):null;
+ currentStudentDetail=null;
+ return activeTab;
+}
+function routeHash(tab=activeTab,params=routeParams){const query=params.toString();return '#'+tab+(query?'?'+query:'');}
+function writeRoute({replace=false}={}){
+ const hash=routeHash();if(window.location.hash===hash)return false;
+ if(replace)history.replaceState(null,'',hash);else window.location.hash=hash;
+ return true;
+}
+function navigateRoute(tab,updates={},options={}){
+ const params=tab===activeTab?new URLSearchParams(routeParams):new URLSearchParams();
+ for(const [key,value] of Object.entries(updates)){if(value===null||value===undefined||value==='')params.delete(key);else params.set(key,String(value));}
+ activeTab=tab;routeParams=params;paymentIntent=tab==='payments'?params.get('obligation'):null;
+ const changed=writeRoute(options);if(!changed)loadTab();
+}
+function setRouteParam(key,value){if(value===null||value===undefined||value==='')routeParams.delete(key);else routeParams.set(key,String(value));writeRoute({replace:true});}
+function restoreRoute(){
+ readRoute();
+ if(!canAccessTab(activeTab)){activeTab='overview';routeParams=new URLSearchParams();paymentIntent=null;writeRoute({replace:true});}
+ else if(activeTab!=='students')routeParams.delete('student');
+ if(activeTab!=='payments')routeParams.delete('obligation');
+ writeRoute({replace:true});
+}
+window.addEventListener('hashchange',()=>{
+ if(!profile||!session||profile.must_change_password)return;
+ restoreRoute();loadTab();
+});
 
 function toast(message, kind='ok') { const el=$('#toast'); if(!el) return; el.textContent=message; el.className=`toast show ${kind}`; setTimeout(()=>el.classList.remove('show'),3200); }
 function portalDialogRoot(){let root=$('#portal-dialog-root');if(!root){root=document.createElement('div');root.id='portal-dialog-root';document.body.appendChild(root);}return root;}
