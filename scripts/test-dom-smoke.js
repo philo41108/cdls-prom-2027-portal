@@ -93,6 +93,26 @@ for (const [label, passed] of roundAudienceChecks) {
   if (!passed) failures.push(`Round audience regression: ${label}`);
 }
 
+
+const proofViewerChecks = [
+  ['every admin proof row has its own View action', source.includes('data-open-proof="${p.id}"')],
+  ['every admin proof row has its own Download action', source.includes('data-download-proof="${p.id}"')],
+  ['View uses an overlay instead of a new browser tab', source.includes('payment-proof-viewer-root') && !source.includes("window.open('about:blank'")],
+  ['overlay closes with a close button and Escape', source.includes('data-proof-viewer-close') && source.includes("e.key==='Escape'")],
+  ['overlay preserves the underlying proof list DOM', source.includes("document.body.appendChild(root)") && source.includes("root.remove()")],
+  ['preview supports images and PDFs', source.includes('proof-viewer-image') && source.includes('proof-viewer-pdf')],
+  ['file load failures are displayed inside the overlay', source.includes('Could not load this proof.') && source.includes('The proof record has not been changed.')],
+  ['download fetches the object and uses a contextual filename', source.includes('fetchPaymentProofBlob(proof)') && source.includes('anchor.download=filename')],
+  ['filenames include student, context and submitted date', source.includes('proof.student_name') && source.includes('proof.context_label') && source.includes('proof.submitted_at')],
+  ['approved proofs can be labelled with their late-fee allocation', source.includes("target?.obligation_type==='late_fee'")],
+  ['review modal uses the same preview and download handlers', source.includes('bindPaymentProofButtons(modal)')],
+  ['proof rows remain filterable after adding file actions', source.includes("$('#proof-filter').onchange")],
+  ['proof storage records and upload paths are not mutated', !source.includes("update({storage_path") && !source.includes("delete().eq('id',p.id)")]
+];
+for (const [label, passed] of proofViewerChecks) {
+  if (!passed) failures.push(`Payment proof viewer regression: ${label}`);
+}
+
 if (failures.length) {
   console.error(failures.join('\n'));
   process.exit(1);
