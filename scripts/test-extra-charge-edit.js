@@ -10,7 +10,7 @@ assert.match(migration,/v_target\.deposit_round_id\s+is\s+not\s+null/,'deposit-r
 assert.match(migration,/v_target\.parent_obligation_id\s+is\s+not\s+null/,'dependent child obligations must be excluded');
 assert.match(migration,/pg_advisory_xact_lock/,'student wallet changes must serialize');
 assert.match(migration,/reverses_allocation_id=a\.id/,'released allocations must retain reversal lineage');
-assert.match(migration,/amount_minor,-v_release,reverses_allocation_id/,'excess allocation must be released through negative allocation rows');
+assert.match(migration,/select\\s+a\\.payment_id,a\\.obligation_id,-v_release,a\\.id/,'excess allocation must be released through negative allocation rows linked to their originals');
 assert.match(migration,/allocate_student_credit_oldest_first_internal\(v_student_id\)/,'released and available credit must be reallocated oldest-first');
 assert.match(migration,/paid total then|net_paid_total_before_minor/s,'paid total must be captured');
 assert.match(migration,/v_paid_total_after\s+is distinct from v_paid_total_before/,'paid total must be invariant');
