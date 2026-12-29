@@ -255,4 +255,3 @@ body.student-maintenance-mode .content{min-height:100svh!important;padding:clamp
 .content :is(.panel-head,.toolbar,.welcome-row,.section-grid,.metrics-grid,.inline-form,.finance-form,.override-form,.proof-form,.proof-fields,.detail-actions,.proof-actions,.student-directory-toolbar,.permission-default-cell)>*{min-width:0;max-width:100%}
 .content :is(.panel,.panel-head,.toolbar,.welcome-row,.section-grid,.metrics-grid,.inline-form,.finance-form,.override-form,.proof-form,.proof-fields,.detail-actions,.proof-actions,.student-directory-toolbar){min-width:0;max-width:100%}
 .content .inline-form>div{min-width:0}
-
