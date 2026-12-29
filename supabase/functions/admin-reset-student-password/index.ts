@@ -80,8 +80,8 @@ Deno.serve(async (req: Request) => {
     }
     requestId = body.request_id;
 
-    // The review RPC is the authorization gate. Only the committee member who
-    // approved this request can generate its link, and only once.
+    // The review RPC is the approval gate. Any active committee member with
+    // view_students permission may finish link generation, but only once.
     const { data: resetRequest, error: requestError } = await admin
       .from("student_password_reset_requests")
       .select("id,status,reviewed_by,resolved_student_id,reset_link_generated_at")
