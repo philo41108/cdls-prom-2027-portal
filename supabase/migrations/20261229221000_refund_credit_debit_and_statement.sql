@@ -789,7 +789,7 @@ begin
       'student_number',v_student.student_number,'profile_id',v_profile.id),
     jsonb_build_object('database_rows_deleted',true,'external_cleanup','pending'),
     null,
-    jsonb_build_object('deletion_job','student_deletion','external_cleanup',
+    jsonb_build_object('deletion_job',true,'external_cleanup',
       jsonb_build_object('status','pending','storage_remaining',v_proof_files,
         'auth_user_id',v_profile.id,'auth_pending',true,'last_error',null))
   );
