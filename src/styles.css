@@ -313,17 +313,8 @@ td > :is(button,a){margin-block:2px}
 .welcome-row>.student-tag{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 @media(max-width:900px){
  .permission-capability-row{grid-template-columns:minmax(0,1fr) minmax(0,auto)}
- .permission-capability-header> :nth-child(3){display:none}
  .permission-override-cell{grid-column:1/-1;padding-left:2px}
 }
-.audit-filter-bar{display:grid;grid-template-columns:minmax(150px,1.4fr) minmax(150px,1fr) repeat(2,minmax(130px,.8fr)) auto;align-items:end;gap:12px;padding:16px 18px;border-bottom:1px solid var(--line)}
-.audit-filter-bar label{display:grid;gap:6px;min-width:0;font-size:11px;font-weight:700;color:var(--muted)}
-.audit-filter-bar input,.audit-filter-bar select{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
-.audit-filter-bar button{white-space:nowrap;min-height:40px}
-.audit-filter-count{padding:0 18px;margin:12px 0}
-.audit-pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px}
-@media(max-width:900px){.audit-filter-bar{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:520px){.audit-filter-bar{grid-template-columns:minmax(0,1fr)}.audit-pagination{align-items:stretch;flex-direction:column}.audit-pagination button{width:100%}}
 
 /* Horizontal overflow cue for wide tables; removed once the right edge is reached. */
 .content .table-wrap.has-more-right{box-shadow:inset -20px 0 18px -18px rgba(24,39,64,.28)}
