@@ -90,6 +90,16 @@ async function loadTab(){
     else if(activeTab==='audit') await auditPage();
   }catch(e){$('.content').innerHTML=`<div class="empty-state"><b>Could not load this section</b><p>${esc(e.message||String(e))}</p></div>`;}
 }
+async function obligationBalances(obligations,allocations){
+  return Promise.all(obligations.map(async ob=>{
+    const paid=allocations.filter(x=>x.obligation_id===ob.id).reduce((s,x)=>s+Number(x.amount_minor||0),0);
+    const {data:remaining,error}=await supabase.rpc('obligation_outstanding_minor',{p_obligation_id:ob.id});
+    if(error)throw error;
+    const amount=Number(ob.amount_minor||0),outstanding=Math.max(0,Number(remaining||0));
+    const waived=Math.max(0,amount-paid-outstanding);
+    return {...ob,paid,waived,remaining:outstanding};
+  }));
+}
 async function studentData(id){
   const [o,p,a,w,proofs]=await Promise.all([
     supabase.from('obligations').select('*').eq('student_id',id).order('due_at'),
@@ -99,16 +109,8 @@ async function studentData(id){
     supabase.from('payment_proofs').select('*').eq('student_id',id).order('submitted_at',{ascending:false})
   ]);
   for(const x of [o,p,a,w,proofs]) if(x.error) throw x.error;
-  const obligations=o.data||[],ids=new Set(obligations.map(x=>x.id)),alloc=(a.data||[]).filter(x=>ids.has(x.obligation_id)),waivers=(w.data||[]).filter(x=>ids.has(x.obligation_id));
-  const waiverIds=new Set(waivers.map(x=>x.id));
-  const {data:reinstatements,error:reinstatementError}=waiverIds.size?await supabase.from('obligation_waiver_reinstatements').select('*').in('waiver_id',[...waiverIds]):{data:[],error:null};
-  if(reinstatementError)throw reinstatementError;
-  const reinstated=reinstatements||[];
-  const outstanding=obligations.map(ob=>{
-    const paid=alloc.filter(x=>x.obligation_id===ob.id).reduce((s,x)=>s+Number(x.amount_minor||0),0);
-    const waived=waivers.filter(x=>x.obligation_id===ob.id).reduce((s,x)=>s+Number(x.amount_minor||0),0)-reinstated.filter(x=>waivers.some(w=>w.id===x.waiver_id&&w.obligation_id===ob.id)).reduce((s,x)=>s+Number(x.amount_minor||0),0);
-    return {...ob,paid,waived,remaining:Math.max(0,Number(ob.amount_minor||0)-paid-waived)};
-  });
+  const obligations=o.data||[],ids=new Set(obligations.map(x=>x.id)),alloc=(a.data||[]).filter(x=>ids.has(x.obligation_id));
+  const outstanding=await obligationBalances(obligations,alloc);
   const paid=(p.data||[]).filter(x=>['confirmed','reversal'].includes(x.status)).reduce((s,x)=>s+Number(x.amount_minor||0),0);
   const allocated=alloc.reduce((s,x)=>s+Number(x.amount_minor||0),0);
   const credit=Math.max(0,paid-allocated);
@@ -231,17 +233,15 @@ async function financePage(){
  const keys=['view_students','view_financial_records','record_payments','create_deposit_rounds','add_late_fees','waive_late_fees','reverse_payments'];
  const allowed={};for(const k of keys){const {data}=await supabase.rpc('has_permission',{required_permission:k});allowed[k]=profile.role==='super_admin'||data===true;}
  let directory=[];if(allowed.view_students){const {data,error}=await supabase.rpc('admin_student_directory');if(error)throw error;directory=data||[];}
- const [rounds,payments,obligations,allocations,waivers,reinstatements]=await Promise.all([
+ const [rounds,payments,obligations,allocations]=await Promise.all([
   supabase.from('deposit_rounds').select('*').order('sequence_no'),
   allowed.view_financial_records?supabase.from('payments').select('*').order('payment_date',{ascending:false}).limit(100):Promise.resolve({data:[],error:null}),
   allowed.view_financial_records?supabase.from('obligations').select('*').eq('obligation_type','late_fee').order('due_at',{ascending:false}):Promise.resolve({data:[],error:null}),
-  allowed.view_financial_records?supabase.from('payment_allocations').select('*'):Promise.resolve({data:[],error:null}),
-  allowed.view_financial_records?supabase.from('obligation_waivers').select('*'):Promise.resolve({data:[],error:null}),
-  allowed.view_financial_records?supabase.from('obligation_waiver_reinstatements').select('*'):Promise.resolve({data:[],error:null})
+  allowed.view_financial_records?supabase.from('payment_allocations').select('*'):Promise.resolve({data:[],error:null})
  ]);
- for(const x of [rounds,payments,obligations,allocations,waivers,reinstatements])if(x.error)throw x.error;
+ for(const x of [rounds,payments,obligations,allocations])if(x.error)throw x.error;
  const names=Object.fromEntries(directory.map(s=>[s.student_id,s]));
- const lateFees=(obligations.data||[]).map(o=>{const paid=(allocations.data||[]).filter(a=>a.obligation_id===o.id).reduce((sum,a)=>sum+Number(a.amount_minor),0);const feeWaivers=(waivers.data||[]).filter(w=>w.obligation_id===o.id);const waived=feeWaivers.reduce((sum,w)=>sum+Number(w.amount_minor),0)-(reinstatements.data||[]).filter(r=>feeWaivers.some(w=>w.id===r.waiver_id)).reduce((sum,r)=>sum+Number(r.amount_minor),0);return {...o,remaining:Math.max(0,Number(o.amount_minor)-paid-waived)};}).filter(o=>o.remaining>0);
+ const lateFees=allowed.view_financial_records? (await obligationBalances(obligations.data||[],allocations.data||[])).filter(o=>o.remaining>0):[];
  const studentOptions=directory.map(s=>`<option value="${s.student_id}">${esc(s.full_name||s.student_number||'Student')} · ${esc(s.student_number||'')}</option>`).join('');
  $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">FINANCIAL OPERATIONS</span><h2>Finance</h2><p>Manage instalments, record payments and handle late-fee actions.</p></div><span class="student-tag">Permission controlled</span></div>
  ${profile.role==='super_admin'||permissionCache.view_reports?`<div class="panel"><div class="panel-head"><div><h3>Financial exports & backup</h3><p>Download a two-sheet finance workbook or CSV backup. Credentials and password hashes are never included.</p></div></div><div class="detail-actions"><button class="primary" id="export-workbook">Export Excel workbook</button><button class="small-button" id="export-csv">Export CSV files</button><button class="small-button" id="export-proofs-zip">Download proof archive</button></div></div>`:''}
