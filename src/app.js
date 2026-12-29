@@ -267,8 +267,10 @@ async function openPaymentProof(id,download=false){
   const blob=await fetchPaymentProofBlob(proof);
   if($('#payment-proof-viewer-root')!==root)return;
   const objectUrl=URL.createObjectURL(blob);root._objectUrl=objectUrl;
-  const ext=(proof.storage_path||'').split('.').pop().toLowerCase();
-  const type=blob.type||(/^(png|jpe?g|gif|webp|bmp|avif)$/i.test(ext)?'image/'+(ext==='jpg'?'jpeg':ext):ext==='pdf'?'application/pdf':'');
+  const leaf=(proof.storage_path||'').split('/').pop(),dot=leaf.lastIndexOf('.');
+  const ext=dot>0?leaf.slice(dot+1).toLowerCase():'';
+  const inferredType=/^(png|jpe?g|gif|webp|bmp|avif)$/i.test(ext)?'image/'+(ext==='jpg'?'jpeg':ext):ext==='pdf'?'application/pdf':'';
+  const type=blob.type&&blob.type!=='application/octet-stream'?blob.type:inferredType;
   const body=root.querySelector('[data-proof-viewer-body]');
   if(type.startsWith('image/')){
    const img=document.createElement('img');img.className='proof-viewer-image';img.alt='Uploaded payment proof';img.src=objectUrl;
