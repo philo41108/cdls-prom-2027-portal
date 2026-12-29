@@ -217,7 +217,8 @@ function paymentProofFilename(proof){
  const student=(proof.student_name||proof.student_number||'student').trim();
  const context=(proof.context_label||'payment-proof').trim();
  const day=(proof.submitted_at||proof.payment_date||new Date().toISOString()).slice(0,10);
- const rawExt=(proof.storage_path||'').split('/').pop().split('.').pop().toLowerCase();
+ const leaf=(proof.storage_path||'').split('/').pop(),dot=leaf.lastIndexOf('.');
+ const rawExt=dot>0?leaf.slice(dot+1).toLowerCase():'';
  const ext=/^[a-z0-9]{2,5}$/.test(rawExt)?rawExt:'file';
  const clean=value=>value.normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,60)||'proof';
  return `${clean(student)}-${clean(context)}-${day}.${ext}`;
@@ -240,7 +241,7 @@ async function openPaymentProof(id,download=false){
  const proof=paymentProofById.get(id);if(!proof){toast('The proof record is not available.','error');return;}
  const filename=paymentProofFilename(proof);
  if(download){
-  const button=document.querySelector(`[data-download-proof="${CSS.escape(id)}"]`);
+  const button=[...document.querySelectorAll('[data-download-proof]')].find(el=>el.dataset.downloadProof===id);
   if(button){button.disabled=true;button.textContent='Downloading…';}
   try{
    const blob=await fetchPaymentProofBlob(proof),url=URL.createObjectURL(blob),anchor=document.createElement('a');
@@ -421,8 +422,9 @@ async function proofsPage(){
  bindPaymentProofButtons();
 }
 async function reviewProof(p){
- const {data:urls,error}=await supabase.storage.from('payment-proofs').createSignedUrl(p.storage_path,300);const modal=$('#proof-modal');
- modal.innerHTML=`<div class="modal-backdrop"><div class="modal"><div class="panel-head"><div><span class="eyebrow">PROOF REVIEW</span><h3>Review submitted payment</h3></div><button class="close-detail" id="modal-close">✕</button></div><div class="review-amount">${money(p.claimed_amount_minor)}</div><p class="muted-text">Submitted ${new Date(p.submitted_at).toLocaleString()}</p>${p.student_note?`<div class="note-box">${esc(p.student_note)}</div>`:''}${error?`<div class="notice warning">Could not load proof image: ${esc(error.message)}</div>`:`<a class="proof-link" href="${esc(urls.signedUrl)}" target="_blank" rel="noopener">Open uploaded proof ${uiIcon('externalLink')}</a>`}<label>Payment method</label><select id="review-method" class="select"><option value="instapay">Instapay</option><option value="bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select><label>Payment date</label><input id="review-date" type="date" value="${new Date().toISOString().slice(0,10)}"><label>Reference / reviewer note</label><input id="review-note" placeholder="Optional reference or note"><div class="modal-actions">${permissionCache.reject_proofs?'<button class="danger-button" id="reject-proof">Reject proof</button>':''}${permissionCache.approve_proofs?'<button class="primary" id="approve-proof">Approve & record payment</button>':''}</div></div></div>`;
+ const modal=$('#proof-modal');
+ modal.innerHTML=`<div class="modal-backdrop"><div class="modal"><div class="panel-head"><div><span class="eyebrow">PROOF REVIEW</span><h3>Review submitted payment</h3></div><button class="close-detail" id="modal-close">✕</button></div><div class="review-amount">${money(p.claimed_amount_minor)}</div><p class="muted-text">Submitted ${new Date(p.submitted_at).toLocaleString()}</p>${p.student_note?`<div class="note-box">${esc(p.student_note)}</div>`:''}<div class="proof-actions"><button class="small-button" type="button" data-open-proof="${p.id}">View uploaded proof</button><button class="small-button" type="button" data-download-proof="${p.id}">Download proof</button></div><label>Payment method</label><select id="review-method" class="select"><option value="instapay">Instapay</option><option value="bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select><label>Payment date</label><input id="review-date" type="date" value="${new Date().toISOString().slice(0,10)}"><label>Reference / reviewer note</label><input id="review-note" placeholder="Optional reference or note"><div class="modal-actions">${permissionCache.reject_proofs?'<button class="danger-button" id="reject-proof">Reject proof</button>':''}${permissionCache.approve_proofs?'<button class="primary" id="approve-proof">Approve & record payment</button>':''}</div></div></div>`;
+ bindPaymentProofButtons(modal);
  $('#modal-close').onclick=()=>modal.innerHTML='';
  $('#approve-proof')?.addEventListener('click',async()=>{const b=$('#approve-proof');b.disabled=true;b.textContent='Approving…';const {error}=await supabase.rpc('approve_payment_proof',{p_proof_id:p.id,p_payment_method:$('#review-method').value,p_payment_date:$('#review-date').value,p_payment_reference:$('#review-note').value||null,p_reviewer_note:null});if(error){toast(error.message,'error');b.disabled=false;b.textContent='Approve & record payment';return;}toast('Proof approved and payment recorded.');await proofsPage();});
  $('#reject-proof')?.addEventListener('click',async()=>{const v=await showPortalDialog({title:'Reject payment proof',description:'A reason is required and will be recorded in the audit log.',fields:[{name:'reason',label:'Reason for rejection'}],submitLabel:'Reject proof',danger:true});if(!v)return;const {error}=await supabase.rpc('reject_payment_proof',{p_proof_id:p.id,p_reason:v.reason.trim()});if(error){toast(error.message,'error');return;}toast('Proof rejected.');await proofsPage();});
