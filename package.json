@@ -6,6 +6,7 @@
   "scripts": {
     "build": "node --check scripts/build.js && node scripts/build.js",
     "test:build-guard": "node scripts/test-build-guard.js",
-    "test:dom-smoke": "node scripts/test-dom-smoke.js"
+    "test:dom-smoke": "node scripts/test-dom-smoke.js",
+    "test:extra-charge-edit": "node scripts/test-extra-charge-edit.js"
   }
 }
