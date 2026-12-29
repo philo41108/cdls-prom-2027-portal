@@ -117,11 +117,12 @@ function renderNav(){
  const items=[['overview','overview','Overview']];
  if(profile.role==='student')items.push(['payments','payments','Payments']);
  if(profile.role!=='student'){
-  if(profile.role==='super_admin'||permissionCache.view_students)items.push(['students','students','Students'],['password_resets','audit','Password reset requests']);
+  if(profile.role==='super_admin'||permissionCache.view_students)items.push(['students','students','Students']);
   if(profile.role==='super_admin'||permissionCache.view_proofs)items.push(['proofs','proofs','Payment proofs']);
   if(profile.role==='super_admin'||['record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','view_financial_records'].some(k=>permissionCache[k]))items.push(['finance','finance','Finance']);
  }
  if(profile.role==='super_admin'||permissionCache.delete_committee_accounts)items.push(['accounts','accounts','Account management']);
+ if(profile.role!=='student'&&(profile.role==='super_admin'||permissionCache.view_students))items.push(['password_resets','audit','Password reset requests']);
  if(profile.role==='super_admin')items.push(['settings','settings','Permissions & settings'],['audit','audit','Audit log']);
  $('#nav').innerHTML=items.map(([id,ico,label])=>`<button class="nav-item ${activeTab===id?'active':''}" data-tab="${id}">${uiIcon(ico)}<span>${label}</span></button>`).join('');
  $('#nav').querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>navigateRoute(b.dataset.tab));
