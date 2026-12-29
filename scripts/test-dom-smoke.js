@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 const source = await readFile('src/app.js', 'utf8');
+const obligationRemovalMigration = await readFile('supabase/migrations/20261229233000_unified_student_obligation_removal.sql', 'utf8');
 const failures = [];
 
 // The $ helper returns one Element. Any direct method call on its result must
@@ -44,6 +45,25 @@ const waiverChecks = [
 ];
 for (const [label, passed] of waiverChecks) {
   if (!passed) failures.push(`Waiver visibility regression: ${label}`);
+}
+
+
+const obligationRemovalChecks = [
+  ['one profile removal control is rendered for every super-admin obligation row', source.includes('data-remove-obligation="${o.id}"') && source.includes("profile?.role==='super_admin'?")],
+  ['profile removal control has one delegated handler', countText(source, "querySelectorAll('[data-remove-obligation]')") === 1],
+  ['one generic removal RPC handles all obligation types', source.includes("admin_remove_student_obligation") && !source.includes("admin_remove_late_fee")],
+  ['removal dialog requires an audit reason', source.includes("label:'Reason for removal',required:true")],
+  ['dependent obligations are counted for the dialog', source.includes('dossierDescendantIds(obligations,o.id)')],
+  ['fully paid case preserves the confirmed payment', source.includes('the confirmed payment itself will remain untouched.')],
+  ['released credit is described as oldest-first reallocated', source.includes('reallocated oldest-first to other outstanding obligations')],
+  ['database removal RPC is super-admin guarded', obligationRemovalMigration.includes('public.require_super_admin()')],
+  ['allocation mappings are removed without deleting payments', obligationRemovalMigration.includes('delete from public.payment_allocations a') && !obligationRemovalMigration.includes('delete from public.payments')],
+  ['released wallet credit is reallocated', obligationRemovalMigration.includes('public.allocate_student_credit_oldest_first_internal(v_student_id)')],
+  ['paid total is explicitly verified unchanged', obligationRemovalMigration.includes('v_paid_total_after is distinct from v_paid_total_before')],
+  ['late-fee removal is suppressed from automatic recreation', obligationRemovalMigration.includes("al.action_key='obligation_removed'") && obligationRemovalMigration.includes("'removed_late_fee_parent_ids'")]
+];
+for (const [label, passed] of obligationRemovalChecks) {
+  if (!passed) failures.push(`Obligation removal regression: ${label}`);
 }
 
 if (failures.length) {
