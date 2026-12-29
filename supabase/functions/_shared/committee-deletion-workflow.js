@@ -9,7 +9,7 @@ export async function deleteAuthAndRecover({deleteAuthUser,restoreProfile,update
  const audit=await updateAudit({
   auth_deletion_pending:false,auth_deleted:false,deletion_failed:true,
   auth_deletion_error:deleted.error.message,profile_restored:!restoreError,
-  profile_retained:false,profile_removed:true,...identity
+  profile_retained:!restoreError,profile_removed:false,...identity
  });
  return {
   success:false,
