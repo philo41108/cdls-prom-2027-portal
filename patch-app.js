@@ -47,10 +47,38 @@ if(count!==0)throw Error('prompt() remains: '+count);
 if(/\b(confirm|alert)\s*\(/.test(s))throw Error('Native confirm/alert remains');
 // String.raw preserves escape characters; remove the escapes used only to nest template literals in this patch source.
 const slash=String.fromCharCode(92); s=s.split(slash+'`').join('`').split(slash+'${').join('${');
+
+// Mobile account controls: duplicate account identity and sign-out in the visible header.
+const signoutLine="  $('#signout').onclick=async()=>{if(impersonation)await supabase.rpc('end_student_impersonation',{p_session_id:impersonation.sessionId});await supabase.auth.signOut();};";
+const signoutReplacement="  const signOutPortal=async()=>{if(impersonation)await supabase.rpc('end_student_impersonation',{p_session_id:impersonation.sessionId});await supabase.auth.signOut();};\n  $('#signout').onclick=signOutPortal;\n  const mobileSignout=$('#mobile-signout');if(mobileSignout)mobileSignout.onclick=signOutPortal;";
+if(!s.includes(signoutLine))throw Error('sign-out handler anchor missing');
+s=s.replace(signoutLine,signoutReplacement);
+const topbarEnd='</div></header><section class="content">\${content}</section>';
+const mobileAccount='<div class="mobile-account"><div class="mobile-account-copy"><b>\${esc(profile?.full_name||"User")}</b><small>\${esc(session?.user?.email||"")} · \${esc((profile?.role||"").replace("_"," "))}</small></div><button class="signout" id="mobile-signout">Sign out</button></div></div></header><section class="content">\${content}</section>';
+if(!s.includes(topbarEnd))throw Error('topbar anchor missing');
+s=s.replace(topbarEnd,mobileAccount);
 fs.writeFileSync(path,s);
 const cssPath='cdls-prom-portal/src/styles.css';
 let css=fs.readFileSync(cssPath,'utf8');
 const mobileFix='\n@media(max-width:700px){.login-wrap{grid-template-columns:1fr;min-height:100svh}.login-card{width:min(420px,calc(100% - 36px));padding:34px 0}.login-brand{padding-bottom:42px}.login-aside{display:none}.content{overflow-x:hidden}.panel{padding:16px}.table-wrap{max-width:100%}.metrics-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metric{padding:15px 13px}.metric strong{font-size:19px}.section-grid{grid-template-columns:minmax(0,1fr)}}\n';
 if(!css.includes('.login-wrap{grid-template-columns:1fr;min-height:100svh}'))css+=mobileFix;
+
+const mobileNavFix='
+@media(max-width:760px){
+ .sidebar{width:100%;min-width:0;padding:12px 12px 10px;overflow:hidden}
+ .sidebar nav{display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-width:100%;min-width:0;gap:6px;scrollbar-width:thin;-webkit-overflow-scrolling:touch;touch-action:pan-x}
+ .nav-item{flex:0 0 auto;white-space:nowrap}
+ .side-bottom{display:none}
+ .mobile-account{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;background:#172235;color:#fff}
+ .mobile-account-copy{min-width:0;display:flex;flex-direction:column;gap:3px}
+ .mobile-account-copy b{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .mobile-account-copy small{font-size:10px;color:#b9c4d6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .mobile-account .signout{flex:0 0 auto;background:#25324a;border-color:#526079;color:#fff;padding:9px 12px}
+ .metrics-grid .metric strong{white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;font-size:clamp(14px,4vw,19px);line-height:1.2}
+ .content .table-wrap table{min-width:680px}
+ .content .table-wrap th:first-child,.content .table-wrap td:first-child{min-width:190px}
+}
+';
+if(!css.includes('.mobile-account{display:flex'))css+=mobileNavFix;
 fs.writeFileSync(cssPath,css);
 console.log('patched app.js; prompt()=0; confirm()=0; alert()=0; ledger credit RPC='+(s.includes("rpc('student_available_credit')")?'present':'not found'));
