@@ -63,7 +63,7 @@ begin
 
   v_audit_id:=public.write_audit(
     'student_permanently_deleted','student',p_student_id::text,
-    'Permanent deletion requested by an authorized committee member',
+    'Permanent deletion requested by an authorized administrator',
     jsonb_build_object(
       'full_name',v_profile.full_name,'email',v_profile.email,
       'student_number',v_student.student_number,'profile_id',v_profile.id
