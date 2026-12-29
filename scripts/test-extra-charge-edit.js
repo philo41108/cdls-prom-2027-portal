@@ -14,6 +14,7 @@ assert.match(migration,/select\s+a\.payment_id,a\.obligation_id,-v_release,a\.id
 assert.match(migration,/allocate_student_credit_oldest_first_internal\(v_student_id\)/,'released and available credit must be reallocated oldest-first');
 assert.match(migration,/paid total then|net_paid_total_before_minor/s,'paid total must be captured');
 assert.match(migration,/v_paid_total_after\s+is distinct from v_paid_total_before/,'paid total must be invariant');
+assert.match(migration,/v_wallet_total_after\s+is distinct from v_paid_total_after/,'the complete wallet must reconcile as allocated funds plus available credit equals net paid total');
 assert.match(migration,/public\.write_audit\(/,'the edit must be audited with its reason');
 assert.match(app,/data-edit-extra-charge=/,'the profile UI must expose editing only on an extra charge');
 assert.match(app,/o\.obligation_type==='adjustment'/,'the edit control must be restricted to adjustment obligations');

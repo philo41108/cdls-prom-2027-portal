@@ -16,6 +16,8 @@ declare
  v_credit bigint:=0;
  v_paid_total_before bigint:=0;
  v_paid_total_after bigint:=0;
+ v_wallet_allocated_after bigint:=0;
+ v_wallet_total_after bigint:=0;
  v_outstanding_before bigint:=0;
  v_outstanding_after bigint:=0;
  v_net_allocated_after bigint:=0;
@@ -145,6 +147,17 @@ begin
  if v_paid_total_after is distinct from v_paid_total_before then
   raise exception 'Extra charge editing unexpectedly changed the student paid total';
  end if;
+
+ -- The complete student wallet must still reconcile: net paid = net allocated + available credit.
+ select coalesce(sum(a.amount_minor),0)::bigint
+ into v_wallet_allocated_after
+ from public.payment_allocations a
+ join public.payments p on p.id=a.payment_id
+ where p.student_id=v_student_id;
+ v_wallet_total_after:=v_wallet_allocated_after+v_credit;
+ if v_wallet_total_after is distinct from v_paid_total_after then
+  raise exception 'Extra charge edit would leave the student wallet inconsistent: paid total must equal allocated funds plus available credit';
+ end if;
  if v_net_allocated_after>p_amount_minor then
   raise exception 'Extra charge allocations exceed the updated amount';
  end if;
@@ -168,6 +181,9 @@ begin
   'available_credit_minor',v_credit,
   'net_paid_total_before_minor',v_paid_total_before,
   'net_paid_total_after_minor',v_paid_total_after,
+  'wallet_allocated_after_minor',v_wallet_allocated_after,
+  'wallet_total_after_minor',v_wallet_total_after,
+  'wallet_reconciled',true,
   'paid_total_changed',false,
   'allocation_policy','retain allocations up to new amount; release excess; reallocate available credit oldest-first'
  );
@@ -190,6 +206,9 @@ begin
   'outstanding_after_minor',v_outstanding_after,
   'net_paid_total_before_minor',v_paid_total_before,
   'net_paid_total_after_minor',v_paid_total_after,
+  'wallet_allocated_after_minor',v_wallet_allocated_after,
+  'wallet_total_after_minor',v_wallet_total_after,
+  'wallet_reconciled',true,
   'paid_total_changed',false
  );
 end
