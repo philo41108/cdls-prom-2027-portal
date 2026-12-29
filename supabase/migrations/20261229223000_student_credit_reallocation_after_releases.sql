@@ -44,7 +44,7 @@ begin
   perform public.allocate_student_credit_oldest_first_internal(v_ob.student_id);
  end if;
  return v_waiver;
-end $function$
+end $function$;
 
 CREATE OR REPLACE FUNCTION public.reverse_confirmed_payment(p_payment_id uuid, p_reason text)
  RETURNS uuid
@@ -484,7 +484,7 @@ begin
   return jsonb_build_object('success',true,'round_id',p_round_id,
     'obligation_count',cardinality(v_obligation_ids),'allocation_rows_removed',v_allocation_count,
     'allocation_net_minor_returned_to_credit',v_allocation_total,'payments_changed',false);
-end $function$
+end $function$;
 
 
 commit;
