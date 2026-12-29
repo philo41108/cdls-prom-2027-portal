@@ -30,5 +30,5 @@ Deno.serve(async(req:Request)=>{
   identity:{full_name:job.full_name,email:job.email}
  });
  if(!result.success)return json({error:result.error,audit_id:job.audit_id,detail:result.detail,profile_restore_error:result.profileRestoreError,audit_update_error:result.auditUpdateError},500);
- return json({success:true,audit_id:job.audit_id,profile_retained:true,audit_update_warning:result.auditUpdateError||null});
+ return json({success:true,audit_id:job.audit_id,profile_retained:false,profile_removed:true,audit_update_warning:result.auditUpdateError||null});
 });
