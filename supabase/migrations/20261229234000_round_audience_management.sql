@@ -21,6 +21,28 @@ create index if not exists deposit_round_audience_members_student_idx
   on public.deposit_round_audience_members(student_id,round_id);
 alter table public.deposit_round_audience_members enable row level security;
 
+-- Keep the explicit audience list synchronized if an instalment is removed
+-- through the student's profile's unified obligation-removal control.
+create or replace function private.remove_round_audience_member_on_obligation_delete()
+returns trigger
+language plpgsql
+security definer
+set search_path to ''
+as $function$
+begin
+  if old.obligation_type='instalment' and old.deposit_round_id is not null then
+    delete from public.deposit_round_audience_members
+    where round_id=old.deposit_round_id and student_id=old.student_id;
+  end if;
+  return old;
+end
+$function$;
+
+drop trigger if exists sync_round_audience_on_obligation_delete on public.obligations;
+create trigger sync_round_audience_on_obligation_delete
+before delete on public.obligations
+for each row execute function private.remove_round_audience_member_on_obligation_delete();
+
 -- One creation engine supports both the default all-student audience and a
 -- selected audience. The old seven-argument entry point is removed so the
 -- client has one unambiguous round-creation path.
@@ -195,10 +217,17 @@ begin
   where id=p_round_id for update;
   if not found then raise exception 'Deposit round not found'; end if;
 
-  select coalesce(array_agg(o.student_id order by o.student_id),'{}'::uuid[])
-    into v_current_ids
-  from public.obligations o
-  where o.deposit_round_id=p_round_id and o.obligation_type='instalment';
+  if v_round.audience_mode='selected' then
+    select coalesce(array_agg(m.student_id order by m.student_id),'{}'::uuid[])
+      into v_current_ids
+    from public.deposit_round_audience_members m
+    where m.round_id=p_round_id;
+  else
+    select coalesce(array_agg(o.student_id order by o.student_id),'{}'::uuid[])
+      into v_current_ids
+    from public.obligations o
+    where o.deposit_round_id=p_round_id and o.obligation_type='instalment';
+  end if;
 
   if p_audience_mode='selected' then
     if coalesce(cardinality(p_student_ids),0)=0
@@ -354,10 +383,10 @@ begin
       into v_member_ids
     from public.students s where s.is_active;
   else
-    select coalesce(array_agg(o.student_id order by o.student_id),'{}'::uuid[])
+    select coalesce(array_agg(m.student_id order by m.student_id),'{}'::uuid[])
       into v_member_ids
-    from public.obligations o
-    where o.deposit_round_id=p_round_id and o.obligation_type='instalment';
+    from public.deposit_round_audience_members m
+    where m.round_id=p_round_id;
   end if;
   return jsonb_build_object(
     'round_id',p_round_id,
