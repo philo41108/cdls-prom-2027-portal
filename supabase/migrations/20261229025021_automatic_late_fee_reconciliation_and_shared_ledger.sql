@@ -23,30 +23,6 @@ begin
 end
 $migration$;
 
--- Function: public.assess_late_fees
-CREATE OR REPLACE FUNCTION public.assess_late_fees(p_as_of_date date DEFAULT CURRENT_DATE)
- RETURNS integer
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-begin
-  raise exception 'Manual late-fee assessment is disabled. Fees are reconciled automatically when a student ledger is read.';
-end
-$function$;
-
--- Function: public.assess_student_late_fee
-CREATE OR REPLACE FUNCTION public.assess_student_late_fee(p_student_id uuid, p_parent_obligation_id uuid, p_as_of_date date)
- RETURNS uuid
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-begin
-  raise exception 'Manual late-fee assessment is disabled. Fees are reconciled automatically when a student ledger is read.';
-end
-$function$;
-
 -- Function: public.get_student_money_ledger
 CREATE OR REPLACE FUNCTION public.get_student_money_ledger(p_student_id uuid DEFAULT NULL::uuid)
  RETURNS TABLE(student_id uuid, student_number text, balance_minor bigint, ledger jsonb)
