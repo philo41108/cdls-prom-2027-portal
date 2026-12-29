@@ -1,8 +1,7 @@
 -- Student-initiated password reset requests.
--- The student supplies only the typed student number, typed name and click
--- timestamp. The timestamp is captured by the sign-in screen and remains an
--- unverified claim. Nothing is verified
--- here and no recovery link is created by this migration or submission RPC.
+-- The student supplies only the typed student number and typed name.
+-- requested_at is always captured by PostgreSQL at insert time. Nothing is
+-- verified here and no recovery link is created by this migration or submission RPC.
 
 begin;
 
@@ -66,13 +65,12 @@ begin
   if p_student_number is null
      or length(btrim(p_student_number)) not between 1 and 64
      or p_typed_name is null
-     or length(btrim(p_typed_name)) not between 1 and 160
-     or p_pressed_at is null then
+     or length(btrim(p_typed_name)) not between 1 and 160 then
     raise exception 'Enter your student number and name';
   end if;
 
   insert into public.student_password_reset_requests(student_number,typed_name,requested_at)
-  values(p_student_number,p_typed_name,p_pressed_at)
+  values(p_student_number,p_typed_name,clock_timestamp())
   on conflict (lower(btrim(student_number))) where status='pending'
   do nothing
   returning id into v_request_id;
