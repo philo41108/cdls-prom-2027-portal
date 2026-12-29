@@ -84,23 +84,32 @@ Deno.serve(async (req: Request) => {
   if (!student) return json({ error: "No student record is linked to this account" }, 404);
 
   const password = temporaryPassword();
-  const { error: passwordError } = await admin.auth.admin.updateUserById(userId, { password });
-  if (passwordError) {
-    console.error("admin-reset-student-password Auth update failed", { userId, message: passwordError.message });
-    return json({ error: "Could not reset the student's password", detail: passwordError.message, stage: "auth_password_update" }, 500);
-  }
-
   const { error: flagError } = await admin
     .from("profiles")
     .update({ must_change_password: true })
     .eq("id", userId);
   if (flagError) {
-    console.error("admin-reset-student-password flag update failed after password reset", { userId, message: flagError.message });
+    console.error("admin-reset-student-password flag update failed before password reset", { userId, message: flagError.message });
+    return json({ error: "Could not set the required password-change flag", detail: flagError.message, stage: "profile_flag_update" }, 500);
+  }
+
+  const { error: passwordError } = await admin.auth.admin.updateUserById(userId, { password });
+  if (passwordError) {
+    const { error: restoreError } = await admin
+      .from("profiles")
+      .update({ must_change_password: target.must_change_password })
+      .eq("id", userId);
+    console.error("admin-reset-student-password Auth update failed", {
+      userId,
+      message: passwordError.message,
+      flagRestoreError: restoreError?.message ?? null,
+    });
     return json({
-      error: "The password was reset, but the required password-change flag could not be updated. Contact the administrator before sharing the temporary password.",
-      detail: flagError.message,
-      stage: "profile_flag_update",
-      password_reset: true,
+      error: "Could not reset the student's password",
+      detail: passwordError.message,
+      stage: "auth_password_update",
+      flag_restored: !restoreError,
+      rollback_error: restoreError?.message,
     }, 500);
   }
 
