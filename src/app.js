@@ -127,6 +127,18 @@ function loginScreen(message=''){
   app.innerHTML=`<div class="login-wrap"><div class="login-card"><div class="brand login-brand"><div class="brand-mark">P</div><div><b>CDLS PROM</b><small>CLASS OF 2027</small></div></div><div class="login-copy"><span class="eyebrow">PAYMENT PORTAL</span><h1>Your prom.<br><em>Your account.</em></h1><p>Sign in to view your payment status, instalments and account activity.</p></div><form id="login-form"><label>Email address</label><input id="email" type="email" autocomplete="username" placeholder="you@example.com" required><label>Password</label><input id="password" type="password" autocomplete="current-password" placeholder="Enter your password" required><div class="form-error">${esc(message)}</div><button class="primary wide" type="submit">Sign in ${uiIcon('arrow-right')}</button></form><div class="login-foot">Need access? Contact the Prom committee administrator.</div></div><div class="login-aside"><div class="orb orb-one"></div><div class="orb orb-two"></div><div class="aside-copy"><span>ONE CLASS. ONE NIGHT.</span><h2>Make it<br>count.</h2><p>All your Prom 2027 payments, in one place.</p></div><div class="aside-bottom">COLLEGE DE LA SALLE · 2027</div></div></div>`;
   $('#login-form').onsubmit=async e=>{e.preventDefault();const btn=e.submitter;btn.disabled=true;btn.textContent='Signing in…';const {error}=await supabase.auth.signInWithPassword({email:$('#email').value.trim(),password:$('#password').value});if(error){loginScreen(error.message);return;}await loadUser();};
 }
+function recoveryLinkScreen(message=''){
+ app.innerHTML='<div class="login-wrap"><div class="login-card"><div class="brand login-brand"><div class="brand-mark">P</div><div><b>CDLS PROM</b><small>CLASS OF 2027</small></div></div><div class="login-copy"><span class="eyebrow">ACCOUNT SECURITY</span><h1>Reset your<br><em>password.</em></h1><p>Your administrator prepared a one-time reset link. Continue to verify it, then choose your own new password.</p></div><div class="form-error">'+esc(message)+'</div><button class="primary wide" id="continue-reset">Continue '+uiIcon('arrow-right')+'</button><div class="login-foot">The link expires automatically and can only be redeemed once.</div></div><div class="login-aside"><div class="aside-copy"><span>CDLS PROM 2027</span><h2>Secure<br>your account.</h2><p>Choose a password only you know.</p></div><div class="aside-bottom">COLLEGE DE LA SALLE · 2027</div></div></div>';
+ $('#continue-reset').onclick=async()=>{
+  const tokenHash=pendingRecoveryTokenHash;
+  if(!tokenHash){recoveryLinkScreen('This reset link is missing its verification token. Ask the administrator for a new link.');return;}
+  const button=$('#continue-reset');button.disabled=true;button.textContent='Verifying link…';
+  const {data,error}=await supabase.auth.verifyOtp({token_hash:tokenHash,type:'recovery'});
+  if(error||!data?.session){pendingRecoveryTokenHash=null;history.replaceState(null,'',window.location.pathname+window.location.search);recoveryLinkScreen('This reset link is expired, invalid, or already used. Ask the administrator to generate a new one.');return;}
+  pendingRecoveryTokenHash=null;history.replaceState(null,'',window.location.pathname+window.location.search);
+  await loadUser();
+ };
+}
 function passwordChangeScreen(message=''){
  app.innerHTML=`<div class="login-wrap"><div class="login-card"><div class="brand login-brand"><div class="brand-mark">P</div><div><b>CDLS PROM</b><small>CLASS OF 2027</small></div></div><div class="login-copy"><span class="eyebrow">ACCOUNT SECURITY</span><h1>Set your<br><em>new password.</em></h1><p>For account security, choose a new password before entering the portal.</p></div><form id="password-form"><label>New password</label><input id="new-password" type="password" minlength="10" autocomplete="new-password" placeholder="At least 10 characters" required><label>Confirm new password</label><input id="confirm-password" type="password" minlength="10" autocomplete="new-password" placeholder="Enter it again" required><div class="form-error">${esc(message)}</div><button class="primary wide" type="submit">Update password ${uiIcon('arrow-right')}</button></form><div class="login-foot">Your new password will replace your previous sign-in password.</div></div><div class="login-aside"><div class="aside-copy"><span>CDLS PROM 2027</span><h2>Secure<br>your account.</h2><p>One quick step before you continue.</p></div><div class="aside-bottom">COLLEGE DE LA SALLE · 2027</div></div></div>`;
  $('#password-form').onsubmit=async e=>{e.preventDefault();const next=$('#new-password').value;const confirm=$('#confirm-password').value;if(next.length<10){passwordChangeScreen('Use at least 10 characters.');return;}if(next!==confirm){passwordChangeScreen('The passwords do not match.');return;}const b=e.submitter;b.disabled=true;b.textContent='Updating…';const {error}=await supabase.auth.updateUser({password:next});if(error){passwordChangeScreen(error.message);return;}const {error:completeError}=await supabase.rpc('complete_password_change');if(completeError){passwordChangeScreen(completeError.message);return;}toast('Password updated.');await loadUser();};
@@ -138,6 +150,7 @@ async function refreshPermissions(){
  const values=await Promise.all(keys.map(async k=>{const {data}=await supabase.rpc('has_permission',{required_permission:k});return [k,data===true];}));permissionCache=Object.fromEntries(values);
 }
 async function loadUser(){
+  if(pendingRecoveryTokenHash){recoveryLinkScreen();return;}
   const {data:{session:s}}=await supabase.auth.getSession();session=s;
   if(!session){loginScreen();return;}
   const {data:p,error}=await supabase.from('profiles').select('*').eq('id',session.user.id).maybeSingle();
@@ -579,6 +592,7 @@ async function auditPage(){const {data,error}=await supabase.from('audit_logs').
 if(SUPABASE_PUBLISHABLE_KEY==='REPLACE_WITH_SUPABASE_PUBLISHABLE_KEY'){
  app.innerHTML='<div class="config-error"><h2>Portal configuration required</h2><p>Add your Supabase publishable key in <code>src/config.js</code> before running the portal.</p></div>';
 }else{
+ pendingRecoveryTokenHash=readRecoveryTokenHash();
  supabase=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
  supabase.auth.onAuthStateChange((_event,s)=>{session=s;if(!s){profile=null;student=null;impersonation=null;loginScreen();}});
  loadUser();
