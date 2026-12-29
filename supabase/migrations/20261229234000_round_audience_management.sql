@@ -178,6 +178,7 @@ do $migration$
 declare
   v_keep_oid oid;
   v_keep_count integer;
+  v_keep_signature text;
   v_signature text;
   v_remaining text;
   v_remaining_count integer;
@@ -214,7 +215,7 @@ begin
   end if;
 
   select p.oid,pg_get_function_identity_arguments(p.oid)
-    into v_keep_oid,v_signature
+    into v_keep_oid,v_keep_signature
   from pg_catalog.pg_proc p
   join pg_catalog.pg_namespace n on n.oid=p.pronamespace
   where n.nspname='public'
@@ -234,7 +235,7 @@ begin
     where n.nspname='public'
       and p.proname='create_deposit_round'
       and p.prokind='f'
-      and p.oid<>v_keep_oid
+      and pg_get_function_identity_arguments(p.oid)<>v_keep_signature
   loop
     execute format('drop function public.create_deposit_round(%s)',v_signature);
   end loop;
