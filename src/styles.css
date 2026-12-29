@@ -112,3 +112,20 @@ body.student-maintenance-mode .content{min-height:100svh;display:grid;place-item
  .detail-actions{flex-wrap:wrap;gap:8px}
  .detail-actions button{max-width:100%;min-width:0}
 }
+
+/* Focused student maintenance state: remove the workspace chrome entirely. */
+body.student-maintenance-mode{min-height:100svh;background:radial-gradient(ellipse at 50% 22%,#eef3ff 0%,#f5f7fb 48%,#f7f8fa 100%);font-family:Manrope,Inter,system-ui,sans-serif}
+body.student-maintenance-mode #app{min-height:100svh}
+body.student-maintenance-mode .layout{display:block!important;min-height:100svh!important;background:transparent!important}
+body.student-maintenance-mode .sidebar,body.student-maintenance-mode .topbar,body.student-maintenance-mode #nav,body.student-maintenance-mode .side-label,body.student-maintenance-mode .profile-mini{display:none!important}
+body.student-maintenance-mode .main{width:100%!important;min-height:100svh!important}
+body.student-maintenance-mode .content{min-height:100svh!important;padding:clamp(20px,5vw,64px)!important;display:grid!important;place-items:center!important}
+.maintenance-screen{position:relative;isolation:isolate;width:min(100%,600px)!important;padding:clamp(28px,5vw,52px)!important;border:1px solid rgba(219,226,238,.9)!important;border-radius:30px!important;background:rgba(255,255,255,.9)!important;box-shadow:0 28px 90px rgba(28,43,75,.10),0 2px 8px rgba(28,43,75,.04)!important;backdrop-filter:blur(14px)}
+.maintenance-orbit{position:absolute;z-index:-1;width:260px;height:260px;border-radius:50%;top:36px;left:50%;transform:translateX(-50%);background:radial-gradient(circle,rgba(91,125,224,.12),rgba(91,125,224,0) 70%)}
+.maintenance-screen .eyebrow{display:inline-flex;align-items:center;gap:8px;color:#71809a;letter-spacing:.13em;font-size:10px;font-weight:800}
+.maintenance-screen h2{font-family:Manrope,Inter,system-ui,sans-serif;font-size:clamp(30px,5vw,42px)!important;line-height:1.12!important;font-weight:800;letter-spacing:-.055em!important;margin:12px 0 14px!important;color:#17243a!important}
+.maintenance-screen p{font-size:14px!important;line-height:1.75!important;color:#68758b!important}
+.maintenance-screen .penguin-illustration{position:relative;margin:0 auto 16px!important;width:190px;height:190px;align-items:center}
+.maintenance-screen .penguin-illustration svg{width:100%;height:100%;filter:drop-shadow(0 12px 12px rgba(25,40,70,.12))}
+.maintenance-screen .primary{min-width:180px!important;min-height:48px;margin-top:18px!important;border-radius:12px!important;font:700 13px Manrope,Inter,sans-serif!important;box-shadow:0 8px 18px rgba(55,91,202,.18)}
+@media(max-width:520px){body.student-maintenance-mode .content{padding:18px!important}.maintenance-screen{padding:26px 20px!important;border-radius:24px!important}.maintenance-screen .penguin-illustration{width:156px;height:156px}.maintenance-screen h2{font-size:30px!important}}
