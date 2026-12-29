@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 
 const source = await readFile('src/app.js', 'utf8');
 const obligationRemovalMigration = await readFile('supabase/migrations/20261229233000_unified_student_obligation_removal.sql', 'utf8');
+const roundAudienceMigration = await readFile('supabase/migrations/20261229234000_round_audience_management.sql', 'utf8');
 const failures = [];
 
 // The $ helper returns one Element. Any direct method call on its result must
@@ -64,6 +65,27 @@ const obligationRemovalChecks = [
 ];
 for (const [label, passed] of obligationRemovalChecks) {
   if (!passed) failures.push(`Obligation removal regression: ${label}`);
+}
+
+
+const roundAudienceChecks = [
+  ['existing rounds default to everyone', roundAudienceMigration.includes("add column if not exists audience_mode text not null default 'all'")],
+  ['selected audience has a persistent round/student membership table', roundAudienceMigration.includes('public.deposit_round_audience_members')],
+  ['new round creation uses one audience-aware RPC', source.includes("supabase.rpc('create_deposit_round'") && source.includes('p_audience_mode:mode') && roundAudienceMigration.includes('p_audience_mode text default \'all\'')],
+  ['new round audience defaults to everyone in the UI', source.includes('<option value="all" selected>Everyone (default)</option>')],
+  ['new round selected audience requires at least one student', source.includes("mode==='selected'&&!studentIds.length")],
+  ['new round creation requires an audit reason', source.includes("const reason=$('#round-reason').value.trim()") && roundAudienceMigration.includes("coalesce(trim(p_reason),'')=''")],
+  ['round audience can be edited after creation', source.includes("admin_update_deposit_round_audience") && source.includes("data-edit-round-audience")],
+  ['round settings show a named student checklist', source.includes('data-round-audience-student') && source.includes('showRoundAudienceDialog')],
+  ['adding a student creates a same-round instalment', roundAudienceMigration.includes("v_student_id,p_round_id,'instalment'")],
+  ['newly added students get oldest-first credit allocation', roundAudienceMigration.includes('allocate_student_credit_oldest_first_internal(v_student_id)')],
+  ['removal reuses the unified obligation removal path', roundAudienceMigration.includes('admin_remove_student_obligation(v_obligation_id,p_reason)')],
+  ['fully paid removals retain payments and protect paid totals', roundAudienceMigration.includes('admin_remove_student_obligation(v_obligation_id,p_reason)') && roundAudienceMigration.includes('v_paid_after is distinct from v_paid_before')],
+  ['audience changes require a reason and are audited', roundAudienceMigration.includes("'deposit_round_audience_updated'") && roundAudienceMigration.includes("trim(p_reason)")],
+  ['old rounds are not rewritten into a selected audience', roundAudienceMigration.includes("default 'all'") && !roundAudienceMigration.includes('update public.deposit_rounds set audience_mode')]
+];
+for (const [label, passed] of roundAudienceChecks) {
+  if (!passed) failures.push(`Round audience regression: ${label}`);
 }
 
 if (failures.length) {
