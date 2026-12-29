@@ -354,16 +354,21 @@ async function adminOverview(){
  $('.content').querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>navigateRoute(b.dataset.go));
  }
 async function studentsPage(){
- const {data:rows,error}=await supabase.rpc('admin_student_directory');if(error)throw error;
- const students=rows||[];
- $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">STUDENT DIRECTORY</span><h2>Students</h2><p>View student accounts and open their financial records.</p></div><span class="student-tag">${students.length} records</span></div><div class="panel"><div class="toolbar"><input id="student-search" class="search" placeholder="Search by name, email or student ID…"><span class="muted-text">${students.length} students</span></div><div class="table-wrap"><table class="student-directory-table"><thead><tr><th>Student</th><th>Package fee</th><th>Account</th><th></th></tr></thead><tbody id="student-rows">${students.map(s=>`<tr data-search="${esc([s.full_name,s.email,s.student_number].join(' ').toLowerCase())}"><td><b>${esc(s.full_name||'Not linked')}</b><small>${esc(s.student_number||s.email||'—')}</small></td><td>${money(s.package_fee_minor)}</td><td><span class="tag ${s.is_active&&s.profile_active?'success':'muted'}">${s.is_active&&s.profile_active?'Active':'Inactive'}</span></td><td><button class="small-button" data-detail="${s.student_id}">View profile</button></td></tr>`).join('')}</tbody></table></div></div><div id="student-detail"></div>`;
- const search=$('#student-search');search.value=routeParams.get('search')||'';
- const applySearch=value=>$('#student-rows').querySelectorAll('tr').forEach(tr=>tr.hidden=!tr.dataset.search.includes(value.toLowerCase()));
- applySearch(search.value);
- search.oninput=e=>{applySearch(e.target.value);setRouteParam('search',e.target.value);};
+ const {data:students,error}=await supabase.from('student_financial_directory').select('student_id,full_name,email,student_number,package_fee_minor,is_active,profile_active,net_paid_minor,outstanding_minor,has_obligations').order('student_number');
+ if(error)throw error;
+ const rows=students||[];
+ const standing=s=>!s.has_obligations?'No obligations':Number(s.outstanding_minor)===0?'Settled':'Owing';
+ $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">STUDENT DIRECTORY</span><h2>Students</h2><p>View student accounts and open their financial records.</p></div><span class="student-tag">${rows.length} records</span></div><div class="panel"><div class="toolbar student-directory-toolbar"><input id="student-search" class="search" placeholder="Search by name, email or student ID…"><div class="student-standing-filter" role="group" aria-label="Filter students by standing"><button type="button" class="filter-chip active" data-standing="All">All</button><button type="button" class="filter-chip" data-standing="Settled">Settled</button><button type="button" class="filter-chip" data-standing="Owing">Owing</button></div><span class="muted-text">${rows.length} students</span></div><div class="table-wrap student-directory-table-wrap"><table class="student-directory-table"><thead><tr><th>Student</th><th>Package fee</th><th>Net paid</th><th>Outstanding</th><th>Standing</th><th>Account</th><th>View profile</th></tr></thead><tbody id="student-rows">${rows.map(s=>{const st=standing(s);return `<tr data-standing="${st}" data-search="${esc([s.full_name,s.email,s.student_number].join(' ').toLowerCase())}"><td><b>${esc(s.full_name||'Not linked')}</b><small>${esc(s.student_number||s.email||'—')}</small></td><td class="money-cell">${money(s.package_fee_minor)}</td><td class="money-cell">${money(s.net_paid_minor)}</td><td class="money-cell">${money(s.outstanding_minor)}</td><td><span class="tag ${st==='Settled'?'success':st==='Owing'?'warning':'muted'}">${st}</span></td><td><span class="tag ${s.is_active&&s.profile_active?'success':'muted'}">${s.is_active&&s.profile_active?'Active':'Inactive'}</span></td><td><button class="small-button" data-detail="${s.student_id}">View profile</button></td></tr>`;}).join('')}</tbody></table></div></div><div id="student-detail"></div>`;
+ const search=$('#student-search');
+ search.value=routeParams.get('search')||'';
+ let activeStanding='All';
+ const applyFilters=()=>$('#student-rows').querySelectorAll('tr').forEach(tr=>{tr.hidden=!tr.dataset.search.includes(search.value.toLowerCase())||(activeStanding!=='All'&&tr.dataset.standing!==activeStanding);});
+ applyFilters();
+ search.oninput=e=>{applyFilters();setRouteParam('search',e.target.value);};
+ $('.student-standing-filter').querySelectorAll('[data-standing]').forEach(b=>b.onclick=()=>{activeStanding=b.dataset.standing;$('.student-standing-filter').querySelectorAll('[data-standing]').forEach(x=>x.classList.toggle('active',x===b));applyFilters();});
  $('#student-rows').querySelectorAll('[data-detail]').forEach(b=>b.onclick=()=>navigateRoute('students',{student:b.dataset.detail}));
  const selectedId=routeParams.get('student');
- if(selectedId){const selected=students.find(row=>row.student_id===selectedId);if(selected)await studentDetail(selectedId,students);else setRouteParam('student',null);}
+ if(selectedId){const selected=rows.find(row=>row.student_id===selectedId);if(selected)await studentDetail(selectedId,rows);else setRouteParam('student',null);}
 }
 async function studentDetail(id,rows){
  const s=rows.find(x=>x.student_id===id);currentStudentDetail=s;const detail=$('#student-detail');
