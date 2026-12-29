@@ -273,3 +273,8 @@ td > :is(button,a){margin-block:2px}
 
 /* Prevent native date controls from exceeding finance-form grid tracks. */
 .finance-form input[type=date],.finance-form input[type=datetime-local]{min-width:0;width:100%;max-width:100%;box-sizing:border-box}
+
+/* Safari date-control internals: shrink the native text and picker within finance grid cells. */
+.finance-form input[type="date"]::-webkit-date-and-time-value{min-width:0;text-align:left}
+.finance-form input[type="date"]::-webkit-datetime-edit{min-width:0;padding:0}
+.finance-form input[type="date"]::-webkit-calendar-picker-indicator{margin-left:0;padding:0}
