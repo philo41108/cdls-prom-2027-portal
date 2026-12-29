@@ -22,8 +22,8 @@ create index if not exists deposit_round_audience_members_student_idx
 alter table public.deposit_round_audience_members enable row level security;
 
 -- One creation engine supports both the default all-student audience and a
--- selected audience. The existing seven-argument function remains as a
--- compatibility wrapper and delegates to this same implementation.
+-- selected audience. The old seven-argument entry point is removed so the
+-- client has one unambiguous round-creation path.
 create or replace function public.create_deposit_round(
   p_name text,
   p_amount_minor bigint,
@@ -56,12 +56,12 @@ begin
      or coalesce(trim(p_reason),'')='' then
     raise exception 'Invalid deposit round details or missing reason';
   end if;
-  if p_audience_mode not in ('all','selected') then
+  if coalesce(p_audience_mode,'') not in ('all','selected') then
     raise exception 'Audience must be all or selected';
   end if;
   if p_audience_mode='selected' then
     if coalesce(cardinality(p_student_ids),0)=0
-       or array_position(p_student_ids,null) is not null
+       or array_position(p_student_ids,null::uuid) is not null
        or cardinality(p_student_ids)<>(select count(distinct x) from unnest(p_student_ids) x) then
       raise exception 'Select at least one unique student for this round';
     end if;
