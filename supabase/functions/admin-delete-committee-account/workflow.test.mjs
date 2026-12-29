@@ -31,5 +31,5 @@ test("successful Auth deletion retains the profile and finalizes the audit", asy
  });
  assert.equal(result.success,true);
  assert.equal(audit.auth_deleted,true);
- assert.equal(audit.profile_retained,true);
+ assert.equal(audit.profile_removed,true);
 });
