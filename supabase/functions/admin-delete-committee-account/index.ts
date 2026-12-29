@@ -25,7 +25,7 @@ Deno.serve(async(req:Request)=>{
  if(jobError||!job?.success)return json({error:jobError?.message||"Could not begin committee account deletion"},400);
  const result=await deleteAuthAndRecover({
   deleteAuthUser:()=>admin.auth.admin.deleteUser(job.auth_user_id),
-  restoreProfile:()=>admin.from("profiles").update({is_active:true,updated_at:new Date().toISOString()}).eq("id",job.auth_user_id),
+  restoreProfile:()=>admin.from("profiles").update({is_active:true,updated_at:new Date().toISOString()}).eq("id",job.auth_user_id).select("id").maybeSingle(),
   updateAudit:(metadata)=>admin.from("audit_logs").update({action_key:metadata.auth_deleted?"committee_account_deleted":"committee_account_deletion_failed",metadata}).eq("id",job.audit_id),
   identity:{full_name:job.full_name,email:job.email}
  });
