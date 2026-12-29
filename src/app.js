@@ -7,7 +7,7 @@ const date = (v) => v ? new Date(v+'T00:00:00').toLocaleDateString('en-GB',{day:
 const esc = (v='') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const app = $('#app');
 let supabase, session, profile, student, activeTab='overview', currentStudentDetail=null, impersonation=null, permissionCache={}, studentMaintenanceEnabled=false, paymentIntent=null;
-let routeParams=new URLSearchParams();
+let routeParams=new URLSearchParams(),pendingRecoveryTokenHash=null;
 const paymentProofById=new Map();
 const ROUTE_TABS=new Set(['overview','payments','students','proofs','finance','accounts','settings','audit']);
 function canAccessTab(tab){
@@ -19,6 +19,11 @@ function canAccessTab(tab){
  if(tab==='proofs')return profile.role==='super_admin'||permissionCache.view_proofs===true;
  if(tab==='finance')return profile.role==='super_admin'||['record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','view_financial_records'].some(k=>permissionCache[k]);
  return ['accounts','settings','audit'].includes(tab)&&profile.role==='super_admin';
+}
+function readRecoveryTokenHash(){
+ const raw=(window.location.hash||'').slice(1),split=raw.indexOf('?');
+ if((split<0?raw:raw.slice(0,split))!=='reset-password')return null;
+ return new URLSearchParams(split<0?'':raw.slice(split+1)).get('token_hash');
 }
 function readRoute(){
  const raw=(window.location.hash||'').slice(1).replace(new RegExp('^/'),'');
@@ -51,6 +56,8 @@ function restoreRoute(){
  writeRoute({replace:true});
 }
 window.addEventListener('hashchange',()=>{
+ const recoveryToken=readRecoveryTokenHash();
+ if(recoveryToken){pendingRecoveryTokenHash=recoveryToken;recoveryLinkScreen();return;}
  if(!profile||!session||profile.must_change_password)return;
  restoreRoute();loadTab();
 });
