@@ -578,3 +578,41 @@ REVOKE ALL ON FUNCTION public.record_confirmed_payment(uuid,bigint,public.paymen
 GRANT EXECUTE ON FUNCTION public.record_confirmed_payment(uuid,bigint,public.payment_method,date,text,text) TO authenticated;
 REVOKE ALL ON FUNCTION public.approve_payment_proof(uuid,public.payment_method,date,text,text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.approve_payment_proof(uuid,public.payment_method,date,text,text) TO authenticated;
+
+-- Late-fee sweep / manual entry points captured from production.
+CREATE OR REPLACE FUNCTION public.assess_late_fees(p_as_of_date date DEFAULT CURRENT_DATE)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO ''
+AS $function$
+begin
+  raise exception 'Manual late-fee assessment is disabled. Fees are reconciled automatically when a student ledger is read.';
+end
+$function$;
+-- ACL snapshot: {postgres=X/postgres,authenticated=X/postgres}
+
+CREATE OR REPLACE FUNCTION public.assess_student_late_fee(p_student_id uuid, p_parent_obligation_id uuid, p_as_of_date date)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO ''
+AS $function$
+begin
+  raise exception 'Manual late-fee assessment is disabled. Fees are reconciled automatically when a student ledger is read.';
+end
+$function$;
+-- ACL snapshot: {postgres=X/postgres,authenticated=X/postgres}
+
+CREATE OR REPLACE FUNCTION public.preview_late_fee_assessment(p_as_of_date date)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path TO ''
+AS $function$
+begin
+  raise exception 'Late-fee previews are disabled. Fees are reconciled automatically when a student ledger is read.';
+end
+$function$;
+-- ACL snapshot: {postgres=X/postgres,authenticated=X/postgres}
