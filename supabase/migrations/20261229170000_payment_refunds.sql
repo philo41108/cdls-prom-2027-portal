@@ -58,3 +58,23 @@ begin
 end $$;
 revoke all on function public.record_payment_refund(uuid,bigint,text) from public,anon;
 grant execute on function public.record_payment_refund(uuid,bigint,text) to authenticated;
+
+
+-- A refunded payment cannot later be reversed as if the refunded amount were still held.
+-- The refund RPC and reversal flow both lock the original payment row, serializing this check.
+create or replace function public.prevent_reversal_of_refunded_payment()
+returns trigger language plpgsql security definer set search_path=''
+as $$
+begin
+ if new.reverses_payment_id is not null and exists(
+   select 1 from public.payment_refunds r where r.payment_id=new.reverses_payment_id
+ ) then
+   raise exception 'Payment has recorded refunds and cannot be reversed';
+ end if;
+ return new;
+end $$;
+drop trigger if exists payment_refunds_block_reversal on public.payments;
+create trigger payment_refunds_block_reversal
+before insert on public.payments
+for each row execute function public.prevent_reversal_of_refunded_payment();
+revoke all on function public.prevent_reversal_of_refunded_payment() from public,anon,authenticated;
