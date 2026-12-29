@@ -657,6 +657,48 @@ begin
 end
 $function$;
 
+create or replace function public.admin_get_impersonated_student_portal_data()
+returns jsonb
+language plpgsql security definer set search_path=''
+as $function$
+declare
+  v_student uuid;
+  v_result jsonb;
+begin
+  perform public.require_super_admin();
+  v_student := public.current_impersonated_student_id();
+  if v_student is null then raise exception 'No active student impersonation session'; end if;
+  select jsonb_build_object(
+    'student',jsonb_build_object('id',s.id,'student_number',s.student_number,'package_fee_minor',s.package_fee_minor,'full_name',p.full_name,'email',p.email),
+    'obligations',coalesce((select jsonb_agg(jsonb_build_object(
+      'id',o.id,'description',o.description,'obligation_type',o.obligation_type,'amount_minor',o.amount_minor,'due_at',o.due_at,
+      'paid_minor',coalesce((select sum(a.amount_minor) from public.payment_allocations a where a.obligation_id=o.id),0),
+      'waived_minor',coalesce((select sum(w.amount_minor) from public.obligation_waivers w where w.obligation_id=o.id),0),
+      'remaining_minor',public.obligation_outstanding_minor(o.id)
+    ) order by o.due_at,o.created_at) from public.obligations o where o.student_id=s.id),'[]'::jsonb),
+    'payments',coalesce((select jsonb_agg(jsonb_build_object(
+      'id',pay.id,'status',pay.status,'amount_minor',pay.amount_minor,'payment_method',pay.payment_method,
+      'payment_reference',pay.payment_reference,'payment_date',pay.payment_date,'notes',pay.notes,'created_at',pay.created_at
+    ) order by pay.payment_date desc,pay.created_at desc) from public.payments pay where pay.student_id=s.id),'[]'::jsonb),
+    'refunds',coalesce((select jsonb_agg(to_jsonb(r) order by r.created_at desc) from public.payment_refunds r where r.student_id=s.id),'[]'::jsonb),
+    'proofs',coalesce((select jsonb_agg(jsonb_build_object(
+      'id',pr.id,'claimed_amount_minor',pr.claimed_amount_minor,'status',pr.status,'student_note',pr.student_note,
+      'reviewer_note',pr.reviewer_note,'submitted_at',pr.submitted_at
+    ) order by pr.submitted_at desc) from public.payment_proofs pr where pr.student_id=s.id),'[]'::jsonb),
+    'available_credit_minor',coalesce((select sum(public.payment_unallocated_minor(pay.id)) from public.payments pay where pay.student_id=s.id and pay.status='confirmed'),0),
+    'confirmed_paid_minor',
+      coalesce((select sum(pay.amount_minor) from public.payments pay where pay.student_id=s.id),0)
+      - coalesce((select sum(r.amount_minor) from public.payment_refunds r where r.student_id=s.id),0)
+  ) into v_result
+  from public.students s left join public.profiles p on p.id=s.profile_id
+  where s.id=v_student and s.is_active;
+  if v_result is null then raise exception 'Active student not found'; end if;
+  perform public.write_audit('student_portal_viewed_as_admin','student',v_student::text,null,null,null,v_student,
+    jsonb_build_object('access_path','scoped_impersonation'));
+  return v_result;
+end
+$function$;
+
 create or replace function public.admin_export_financial_data()
 returns jsonb
 language plpgsql security definer set search_path=''
