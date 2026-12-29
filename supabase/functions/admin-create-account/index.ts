@@ -9,7 +9,7 @@ Deno.serve(async(req:Request)=>{
  if(!token)return json({error:"Authentication required"},401);
  const url=Deno.env.get("SUPABASE_URL"),serviceKey=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
  if(!url||!serviceKey)return json({error:"Server configuration is incomplete"},500);
- const admin=createClient(url,serviceKey,{auth:{autoRefreshToken:false,persistSession:false,detectSessionInUrl:false}});
+ const admin=createClient(url,serviceKey,{auth:{autoRefreshToken:false,persistSession:false,detectSessionInUrl:false}});\n // All privileged database operations, including enrolment and rollback, use this service-role client.\n const serviceDb=admin;
  const {data:authData,error:authError}=await admin.auth.getUser(token);
  if(authError||!authData.user)return json({error:"Invalid session"},401);
  const actorId=authData.user.id;
@@ -24,7 +24,7 @@ Deno.serve(async(req:Request)=>{
  if(role==="student"&&!studentNumber)return json({error:"Student number is required for student accounts"},400);
  if(role==="student"&&(!Number.isSafeInteger(packageFee)||packageFee<=0))return json({error:"Invalid package fee"},400);
  let userId:string|null=null,profileInserted=false,studentInserted=false;
- const rollback=async()=>{const failures:string[]=[];if(studentInserted&&userId){const {data:student}=await admin.from("students").select("id").eq("profile_id",userId).maybeSingle();if(student){const {error}=await admin.from("obligations").delete().eq("student_id",student.id);if(error)failures.push("student obligations: "+error.message);}const {error}=await admin.from("students").delete().eq("profile_id",userId);if(error)failures.push("student row: "+error.message);}if(profileInserted&&userId){const {error}=await admin.from("profiles").delete().eq("id",userId);if(error)failures.push("profile row: "+error.message);}if(userId){const {error}=await admin.auth.admin.deleteUser(userId);if(error)failures.push("Auth user: "+error.message);}return failures;};
+ const rollback=async()=>{const failures:string[]=[];if(studentInserted&&userId){const {data:student}=await admin.from("students").select("id").eq("profile_id",userId).maybeSingle();if(student){const {error}=await serviceDb.from("obligations").delete().eq("student_id",student.id);if(error)failures.push("student obligations: "+error.message);}const {error}=await admin.from("students").delete().eq("profile_id",userId);if(error)failures.push("student row: "+error.message);}if(profileInserted&&userId){const {error}=await admin.from("profiles").delete().eq("id",userId);if(error)failures.push("profile row: "+error.message);}if(userId){const {error}=await admin.auth.admin.deleteUser(userId);if(error)failures.push("Auth user: "+error.message);}return failures;};
  try{
   const password=temporaryPassword();
   const {data:created,error:createError}=await admin.auth.admin.createUser({email,password,email_confirm:true});
@@ -37,11 +37,11 @@ Deno.serve(async(req:Request)=>{
    const {data:student,error:studentError}=await admin.from("students").insert({profile_id:userId,student_number:studentNumber,package_fee_minor:packageFee,is_active:true}).select("id").single();
    if(studentError||!student)throw Object.assign(new Error(studentError?.message??"Student row was not returned"),{stage:"student_insert",code:studentError?.code});
    studentInserted=true;
-   const {data:rounds,error:roundError}=await admin.from("deposit_rounds").select("id,name,amount_minor,due_at").order("sequence_no",{ascending:true});
+   const {data:rounds,error:roundError}=await serviceDb.from("deposit_rounds").select("id,name,amount_minor,due_at").order("sequence_no",{ascending:true});
    if(roundError)throw Object.assign(new Error(roundError.message),{stage:"deposit_rounds_read",code:roundError.code});
    if(rounds?.length){
     const obligations=rounds.map((round:any)=>({student_id:student.id,deposit_round_id:round.id,obligation_type:"instalment",description:round.name,amount_minor:round.amount_minor,due_at:round.due_at,created_by:actorId}));
-    const {error:obligationError}=await admin.from("obligations").insert(obligations);
+    const {error:obligationError}=await serviceDb.from("obligations").insert(obligations);
     if(obligationError)throw Object.assign(new Error(obligationError.message),{stage:"deposit_obligations_insert",code:obligationError.code});
    }
   }
