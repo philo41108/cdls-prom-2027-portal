@@ -26,7 +26,7 @@ Deno.serve(async(req:Request)=>{
  const result=await deleteAuthAndRecover({
   deleteAuthUser:()=>admin.auth.admin.deleteUser(job.auth_user_id),
   restoreProfile:()=>admin.from("profiles").update({is_active:true,updated_at:new Date().toISOString()}).eq("id",job.auth_user_id),
-  updateAudit:(metadata)=>admin.from("audit_logs").update({metadata}).eq("id",job.audit_id),
+  updateAudit:(metadata)=>admin.from("audit_logs").update({action_key:metadata.auth_deleted?"committee_account_deleted":"committee_account_deletion_failed",metadata}).eq("id",job.audit_id),
   identity:{full_name:job.full_name,email:job.email}
  });
  if(!result.success)return json({error:result.error,audit_id:job.audit_id,detail:result.detail,profile_restore_error:result.profileRestoreError,audit_update_error:result.auditUpdateError},500);
