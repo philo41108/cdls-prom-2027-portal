@@ -210,3 +210,21 @@ body.student-maintenance-mode .content{min-height:100svh!important;padding:clamp
 /* Seven-column directory scrolls inside its clipped card; student identity stays pinned. */
 .student-directory-table-wrap{width:100%;max-width:100%;min-width:0;overflow-x:hidden;overflow-y:hidden;overscroll-behavior-x:contain;position:relative;border-radius:12px;}
 .student-directory-table-wrap table{margin:0;}
+
+/* Deposit-round audience editor: readable student selection on desktop and mobile. */
+.round-audience-list{
+ max-height:300px;overflow:auto;border:1px solid var(--border,#d8dee8);
+ border-radius:12px;padding:10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;
+}
+.round-audience-list[hidden]{display:none!important}
+.round-audience-option{
+ display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;
+ background:var(--surface-soft,#f5f7fa);cursor:pointer;min-width:0;
+}
+.round-audience-option input{width:16px;height:16px;flex:0 0 16px}
+.round-audience-option span{display:flex;flex-direction:column;min-width:0}
+.round-audience-option b,.round-audience-option small{overflow-wrap:anywhere}
+.round-audience-option small{opacity:.7}
+#round-audience-form{max-width:720px}
+#round-audience-form>select{width:100%;margin-bottom:12px}
+@media(max-width:600px){.round-audience-list{grid-template-columns:minmax(0,1fr)}}
