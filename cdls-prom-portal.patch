@@ -1,0 +1,25 @@
+--- a/src/app.js
++++ b/src/app.js
+@@ -70,18 +70,20 @@
+   }catch(e){$('.content').innerHTML=`<div class="empty-state"><b>Could not load this section</b><p>${esc(e.message||String(e))}</p></div>`;}
+ }
+ async function studentData(id){
+-  const [o,p,a,w,proofs]=await Promise.all([
++  const [o,p,a,w,proofs,creditResult]=await Promise.all([
+     supabase.from('obligations').select('*').eq('student_id',id).order('due_at'),
+     supabase.from('payments').select('*').eq('student_id',id).order('payment_date',{ascending:false}),
+     supabase.from('payment_allocations').select('*'),
+     supabase.from('obligation_waivers').select('*'),
+-    supabase.from('payment_proofs').select('*').eq('student_id',id).order('submitted_at',{ascending:false})
++    supabase.from('payment_proofs').select('*').eq('student_id',id).order('submitted_at',{ascending:false}),
++    supabase.rpc('student_available_credit')
+   ]);
+   for(const x of [o,p,a,w,proofs]) if(x.error) throw x.error;
++  if(creditResult.error) throw creditResult.error;
+   const alloc=a.data||[],waivers=w.data||[];
+   const outstanding=(o.data||[]).map(ob=>{const paid=alloc.filter(x=>x.obligation_id===ob.id).reduce((s,x)=>s+Number(x.amount_minor),0);const waived=waivers.filter(x=>x.obligation_id===ob.id).reduce((s,x)=>s+Number(x.amount_minor),0);return {...ob,remaining:Math.max(0,Number(ob.amount_minor)-paid-waived),paid,waived};});
+   const paid=(p.data||[]).reduce((s,x)=>s+Number(x.amount_minor),0);
+-  const credit=(p.data||[]).filter(x=>x.status==='confirmed').reduce((s,x)=>s+Math.max(0,Number(x.amount_minor)-alloc.filter(a=>a.payment_id===x.id).reduce((t,a)=>t+Number(a.amount_minor),0)),0);
++  const credit=Number(creditResult.data||0);
+   return {obligations:outstanding,payments:p.data||[],proofs:proofs.data||[],paid,credit,due:outstanding.reduce((s,x)=>s+x.remaining,0)};
+ }
