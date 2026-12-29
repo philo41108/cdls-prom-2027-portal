@@ -40,7 +40,7 @@ function titleCase(s){return s.split('_').map(x=>x[0]?.toUpperCase()+x.slice(1))
 function renderNav(){
   const items=[['overview','◫','Overview']];
   if(profile.role==='student') items.push(['payments','↗','Payments']);
-  if(profile.role!=='student'){if(profile.role==='super_admin'||permissionCache.view_students)items.push(['students','♙','Students']);if(profile.role==='super_admin'||permissionCache.view_proofs)items.push(['proofs','▤','Payment proofs']);if(profile.role==='super_admin'||['record_payments','create_deposit_rounds','add_late_fees','waive_late_fees','reverse_payments','view_financial_records'].some(k=>permissionCache[k]))items.push(['finance','＄','Finance']);}
+  if(profile.role!=='student'){if(profile.role==='super_admin'||permissionCache.view_students)items.push(['students','♙','Students']);if(profile.role==='super_admin'||permissionCache.view_proofs)items.push(['proofs','▤','Payment proofs']);if(profile.role==='super_admin'||['record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','view_financial_records'].some(k=>permissionCache[k]))items.push(['finance','＄','Finance']);}
   if(profile.role==='super_admin') items.push(['accounts','♙','Account management'],['settings','⚙','Permissions & settings'],['audit','◷','Audit log']);
   $('#nav').innerHTML=items.map(([id,ico,label])=>`<button class="nav-item ${activeTab===id?'active':''}" data-tab="${id}"><span>${ico}</span>${label}</button>`).join('');
   $('#nav').querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{activeTab=b.dataset.tab;loadTab();});
@@ -55,8 +55,8 @@ function passwordChangeScreen(message=''){
 }
 
 async function refreshPermissions(){
- permissionCache={};if(!profile)return;if(profile.role==='super_admin'){['view_students','view_proofs','view_financial_records','record_payments','create_deposit_rounds','add_late_fees','waive_late_fees','reverse_payments','approve_proofs','reject_proofs','view_reports'].forEach(k=>permissionCache[k]=true);return;}
- const keys=['view_students','view_proofs','view_financial_records','record_payments','create_deposit_rounds','add_late_fees','waive_late_fees','reverse_payments','approve_proofs','reject_proofs','view_reports'];
+ permissionCache={};if(!profile)return;if(profile.role==='super_admin'){['view_students','view_proofs','view_financial_records','record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','approve_proofs','reject_proofs','view_reports'].forEach(k=>permissionCache[k]=true);return;}
+ const keys=['view_students','view_proofs','view_financial_records','record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','approve_proofs','reject_proofs','view_reports'];
  const values=await Promise.all(keys.map(async k=>{const {data}=await supabase.rpc('has_permission',{required_permission:k});return [k,data===true];}));permissionCache=Object.fromEntries(values);
 }
 async function loadUser(){
@@ -250,7 +250,7 @@ async function accountsPage(){
 }
 
 async function financePage(){
- const keys=['view_students','view_financial_records','record_payments','create_deposit_rounds','add_late_fees','waive_late_fees','reverse_payments'];
+ const keys=['view_students','view_financial_records','record_payments','create_deposit_rounds','waive_late_fees','reverse_payments'];
  const allowed={};for(const k of keys){const {data}=await supabase.rpc('has_permission',{required_permission:k});allowed[k]=profile.role==='super_admin'||data===true;}
  let directory=[];if(allowed.view_students){const {data,error}=await supabase.rpc('admin_student_directory');if(error)throw error;directory=data||[];}
  const names=Object.fromEntries(directory.map(s=>[s.student_id,s]));
