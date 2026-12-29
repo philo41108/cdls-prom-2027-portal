@@ -6,6 +6,8 @@ const roundAudienceMigration = await readFile('supabase/migrations/2026122923400
 const permissionCapabilityMigration = await readFile('supabase/migrations/20261229235900_permissions_panel_capability_expansion.sql', 'utf8');
 const deleteStudentFunction = await readFile('supabase/functions/admin-delete-student/index.ts', 'utf8');
 const deleteCommitteeFunction = await readFile('supabase/functions/admin-delete-committee-account/index.ts', 'utf8');
+const passwordResetFunction = await readFile('supabase/functions/admin-reset-student-password/index.ts', 'utf8');
+const passwordResetRequestMigration = await readFile('supabase/migrations/20261229210357_student_password_reset_requests.sql', 'utf8');
 const failures = [];
 
 // The $ helper returns one Element. Any direct method call on its result must
@@ -157,6 +159,54 @@ const duplicatedCreditExpression = Boolean(source.includes('Math.max(0,paid-allo
 if (!source.includes(creditHelper) || creditCallCount !== 3 || duplicatedCreditExpression) {
   failures.push('student and dossier available credit share one calculation');
 }
+
+const auditInsertStart = passwordResetFunction.indexOf('from("audit_logs").insert({');
+const auditInsertEnd = passwordResetFunction.indexOf('});', auditInsertStart);
+const auditInsert = passwordResetFunction.slice(auditInsertStart, auditInsertEnd);
+const resetUiStart = source.indexOf("$('#reset-student-password')");
+const resetUiEnd = source.indexOf("$('#individual-payment-form').onsubmit", resetUiStart);
+const resetUi = source.slice(resetUiStart, resetUiEnd);
+const passwordResetChecks = [
+  ['server uses Supabase Auth admin recovery-link generation', passwordResetFunction.includes('auth.admin.generateLink') && passwordResetFunction.includes('type: "recovery"')],
+  ['server does not set or disclose a generated temporary password', !passwordResetFunction.includes('updateUserById') && !passwordResetFunction.includes('temporaryPassword') && !passwordResetFunction.includes('temporary_password')],
+  ['administrator-initiated links remain restricted to active super admins', passwordResetFunction.includes('actor.role !== "super_admin"') && passwordResetFunction.includes('!actor.is_active')],
+  ['target must be a student with a linked student row', passwordResetFunction.includes('target.role !== "student"') && passwordResetFunction.includes('from("students")')],
+  ['student is forced through the existing password-change gate', passwordResetFunction.includes('update({ must_change_password: true })') && source.includes("supabase.rpc('complete_password_change')")],
+  ['link generation is recorded with actor and target in the audit log', passwordResetFunction.includes('action_key: "student_password_reset_link_generated"') && passwordResetFunction.includes('actor_user_id: actorId') && passwordResetFunction.includes('entity_id: userId')],
+  ['audit data never stores the bearer reset link', !auditInsert.includes('action_link') && !auditInsert.includes('hashed_token')],
+  ['recovery link is returned only to the authenticated admin', passwordResetFunction.includes('reset_url: resetUrl.toString()') && passwordResetFunction.includes('SUPABASE_SERVICE_ROLE_KEY')],
+  ['WhatsApp previews cannot redeem the token before student confirmation', passwordResetFunction.includes('properties?.hashed_token') && passwordResetFunction.includes('reset-password?') && source.includes("verifyOtp({token_hash:tokenHash,type:'recovery'})") && source.includes("if(recoveryToken){pendingRecoveryTokenHash=recoveryToken;recoveryLinkScreen();return;}")],
+  ['only super admins see the profile reset-link action', source.includes("profile?.role==='super_admin'?'<button class=\"small-button\" id=\"reset-student-password\">Generate reset link</button>':''")],
+  ['admin profile action copies the generated link rather than a password', resetUi.includes('copyText:data.reset_url') && resetUi.includes('Copy reset link') && !resetUi.includes('data.temporary_password')]
+];
+for (const [label, passed] of passwordResetChecks) {
+  if (!passed) failures.push(`Password reset regression: ${label}`);
+}
+
+const resetRequestSubmitStart = passwordResetRequestMigration.indexOf('create or replace function public.submit_student_password_reset_request');
+const resetRequestReviewStart = passwordResetRequestMigration.indexOf('create or replace function public.review_student_password_reset_request');
+const resetRequestSubmit = passwordResetRequestMigration.slice(resetRequestSubmitStart, resetRequestReviewStart);
+const resetRequestReview = passwordResetRequestMigration.slice(resetRequestReviewStart);
+const studentResetRequestChecks = [
+  ['request table stores the typed number, typed name and pressed timestamp', passwordResetRequestMigration.includes('student_number text not null') && passwordResetRequestMigration.includes('typed_name text not null') && passwordResetRequestMigration.includes('requested_at timestamptz not null')],
+  ['one pending request per normalized student number is enforced by a partial unique index', passwordResetRequestMigration.includes('unique index student_password_reset_requests_one_open_per_student_idx') && passwordResetRequestMigration.includes("where status='pending'")],
+  ['request table is RLS-protected and committee reads require view_students', passwordResetRequestMigration.includes('enable row level security') && passwordResetRequestMigration.includes("using (public.has_permission('view_students'))")],
+  ['public submission stores only the typed number and name with a database-captured timestamp', resetRequestSubmit.includes('p_student_number text') && resetRequestSubmit.includes('p_typed_name text') && resetRequestSubmit.includes('p_pressed_at timestamptz') && resetRequestSubmit.includes('values(p_student_number,p_typed_name,clock_timestamp())') && !resetRequestSubmit.includes('values(p_student_number,p_typed_name,p_pressed_at)') && !resetRequestSubmit.includes('from public.students')],
+  ['duplicate open requests return already_pending without inserting another row', resetRequestSubmit.includes('on conflict (lower(btrim(student_number)))') && resetRequestSubmit.includes("'already_pending',true")],
+  ['review requires committee student-directory permission', resetRequestReview.includes("public.require_permission('view_students')")],
+  ['approval resolves an active student account only after committee action', resetRequestReview.includes("p_decision='reject'") && resetRequestReview.includes("p.role='student'::public.app_role")],
+  ['approval and rejection both write distinct audit events', resetRequestReview.includes("'student_password_reset_request_approved'") && resetRequestReview.includes("'student_password_reset_request_rejected'")],
+  ['rejection deletes the request after recording its audit event', resetRequestReview.includes("delete from public.student_password_reset_requests") && resetRequestReview.indexOf("'student_password_reset_request_rejected'") < resetRequestReview.indexOf('delete from public.student_password_reset_requests')],
+  ['student sign-in submits the request without supplying an authoritative timestamp', source.includes('open-password-reset-request') && source.includes('studentPasswordResetRequestScreen') && source.includes("p_typed_name:$('#reset-request-typed-name').value})") && !source.includes('p_pressed_at:new Date().toISOString()')],
+  ['committee page displays request number, typed name, time and approve/reject actions', source.includes('Password reset requests') && source.includes('data-approve-reset') && source.includes('data-reject-reset') && source.includes('Time pressed')],
+  ['request link generation is available only after approval and requires committee permission', passwordResetFunction.includes('body.request_id') && passwordResetFunction.includes('has_permission') && passwordResetFunction.includes('resetRequest.status !== "approved"')],
+  ['approved requests can recover from a failed link-generation attempt', source.includes("eq('status','approved').is('reset_link_generated_at',null)") && source.includes('data-generate-reset')],
+  ['student-initiated link generation never invokes an email-sending method', passwordResetFunction.includes('auth.admin.generateLink') && !passwordResetFunction.includes('sendEmail')]
+];
+for (const [label, passed] of studentResetRequestChecks) {
+  if (!passed) failures.push(`Student reset request regression: ${label}`);
+}
+
 
 if (failures.length) {
   console.error(failures.join('\n'));
