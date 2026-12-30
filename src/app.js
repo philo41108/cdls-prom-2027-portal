@@ -821,7 +821,18 @@ async function createStudentLoginDialog(refresh){
  const v=await showPortalDialog({title:'Create a student login',description:'A temporary password is generated once and shown once. The student must change it at first sign-in.',fields:[{name:'name',label:'Full name'},{name:'email',label:'Email address',type:'email'},{name:'number',label:'Student number',required:false,placeholder:'e.g. 2027-031'},{name:'fee',label:'Package fee (EGP)',type:'number',value:'8500',min:'0.01',step:'0.01'}],submitLabel:'Create login'});
  if(!v)return;
  const {data,error}=await supabase.functions.invoke('admin-create-account',{body:{full_name:String(v.name||'').trim(),email:String(v.email||'').trim(),role:'student',student_number:String(v.number||'').trim()||undefined,package_fee_minor:Math.round(Number(v.fee)*100)}});
- if(error||data?.error){toast(data?.error||error?.message||'Account creation failed.','error');return;}
+ if(error||data?.error){
+  // The function answers with a plain sentence in its body; read it instead of
+  // showing the transport's own wording ("non-2xx status code").
+  let detail=data?.error||error?.message||'Account creation failed.';
+  try{
+   const response=error?.context;
+   const body=response&&typeof response.clone==='function'?await response.clone().json():response&&typeof response.json==='function'?await response.json():null;
+   detail=body?.error||body?.message||detail;
+  }catch{}
+  toast(plainMessage(detail),'error');
+  return;
+ }
  if(!data?.success||!data?.temporary_password){toast('The server may have created this account but did not return its credentials. Check the list before retrying.','error');await refresh();return;}
  await showPortalMessage({title:'Student login created',content:`<p class="muted-text">Share these with ${esc(String(v.name||'').trim())} privately. The password is shown once and must be changed at first sign-in.</p><label>Email</label><div class="credential-value">${esc(data.email)}</div><label>Temporary password</label><div class="credential-value password-value">${esc(data.temporary_password)}</div>`,copyText:'Email: '+data.email+'\nTemporary password: '+data.temporary_password,copyLabel:'Copy credentials'});
  await refresh();
