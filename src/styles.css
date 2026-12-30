@@ -341,3 +341,64 @@ td > :is(button,a){margin-block:2px}
  .content .table-wrap,.content .table-wrap table{width:100%;min-width:0;max-width:100%;overflow:visible;white-space:normal}
  .statement-table .statement-date,.statement-table .statement-money{white-space:normal}
 }
+
+/* ---------- student experience: one page, one job ---------- */
+.student-shell{min-height:100vh;background:var(--paper);display:flex;flex-direction:column}
+.student-top{display:flex;align-items:center;justify-content:space-between;gap:14px;background:#fff;border-bottom:1px solid var(--line);padding:16px 22px}
+.student-top .brand{padding:0}
+.student-top-actions{display:flex;align-items:center;gap:12px;min-width:0}
+.student-top-name{font-size:12px;color:var(--muted);max-width:40vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.student-main{flex:1;min-width:0}
+.student-main .content{padding:26px 22px 60px;max-width:760px;margin:0 auto;width:100%}
+.student-page{display:grid;gap:18px}
+.student-greet{margin:0;font:700 13px 'DM Sans';color:var(--muted)}
+.student-hero{background:#fff;border:1px solid var(--line);border-radius:18px;padding:26px;box-shadow:var(--shadow)}
+.student-hero .eyebrow{display:block;margin-bottom:10px}
+.student-amount{font:800 40px Manrope;letter-spacing:-.03em;margin:0 0 6px;color:var(--navy);overflow-wrap:anywhere}
+.student-amount.paid-up{color:var(--green)}
+.student-due{margin:0;color:#5a6478;font-size:14px}
+.student-breakdown{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:7px}
+.student-breakdown li{font-size:13px;color:#4c566b;background:#f6f7fb;border-radius:9px;padding:10px 12px}
+.student-credit{margin:14px 0 0;font-size:13px;color:#2c6a52;background:var(--green-soft);border-radius:9px;padding:10px 12px}
+.student-pay{margin-top:20px;display:grid;gap:10px}
+.student-pay-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;padding:15px 20px;border-radius:12px;font-weight:700;font-size:15px;width:100%;max-width:420px}
+.student-help{margin:0;color:var(--muted);font-size:12px;line-height:1.6}
+.student-help.small{font-size:11px}
+.student-qr summary{cursor:pointer;color:var(--blue);font-weight:700;font-size:12px}
+.student-qr figure{margin:12px 0 0;text-align:left}
+.student-qr img{width:200px;max-width:100%;height:auto;border-radius:10px;background:#fff;padding:8px;display:block}
+.student-qr figcaption{font-size:11px;color:var(--muted);margin-top:6px}
+.student-proof-wrap{margin-top:24px;padding-top:22px;border-top:1px solid var(--line);display:grid;gap:10px}
+.student-proof-title{font:800 17px Manrope;margin:0}
+.student-proof-status{margin:0;font-size:12px;font-weight:700;color:var(--amber);background:var(--amber-soft);border-radius:9px;padding:10px 12px}
+.student-proof{display:grid;gap:10px;max-width:460px}
+.student-proof input[type=file]{border:1px dashed #c9d3e8;border-radius:10px;padding:12px;background:#fbfcff;font-size:12px;width:100%}
+.student-proof-row{display:flex;gap:10px;flex-wrap:wrap}
+.student-proof-row input[type=number]{flex:1 1 150px;min-width:0;border:1px solid #e3e7ef;border-radius:9px;padding:12px}
+.student-proof input:not([type=file]){border:1px solid #e3e7ef;border-radius:9px;padding:12px;width:100%}
+.student-proof-row button{flex:0 0 auto}
+.student-proof button:disabled{opacity:.65;cursor:default}
+.student-proof-error{margin:0;color:var(--red);background:var(--red-soft);border-radius:9px;padding:10px 12px;font-size:12px}
+.student-proof-done{display:grid;gap:4px;background:var(--green-soft);border-radius:11px;padding:14px}
+.student-proof-done b{color:var(--green);font-size:13px}
+.student-proof-done span{font-size:12px;color:#356a54;line-height:1.6}
+.student-history{background:#fff;border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:0 4px 14px #1c2b4604}
+.student-history h2{font:800 17px Manrope;margin:0 0 14px}
+.student-history-list{list-style:none;margin:0;padding:0;display:grid;gap:0}
+.student-history-list li{padding:13px 0;border-bottom:1px solid #f0f2f6}
+.student-history-list li:last-child{border-bottom:0;padding-bottom:0}
+.student-history-list b{display:block;font-size:14px;color:var(--navy)}
+.student-history-list span{display:block;font-size:12px;color:var(--muted);margin-top:3px}
+.student-history-list .student-covered{color:#5a6478}
+.student-history-list li.is-reversal b{color:var(--red)}
+@media(max-width:700px){
+ .student-main .content{padding:18px 15px 46px}
+ .student-hero{padding:20px 17px;border-radius:15px}
+ .student-amount{font-size:31px}
+ .student-top{padding:13px 15px}
+ .student-top-name{display:none}
+ .student-history{padding:18px 16px;border-radius:15px}
+ .student-proof-row button{flex:1 1 100%}
+}
+.student-history-list li.is-next{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.student-history-list li.is-next>div{min-width:0}
