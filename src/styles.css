@@ -89,7 +89,7 @@ select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='ht
 .ui-icon{display:block;flex:0 0 18px;width:18px;height:18px}
 .nav-item{display:flex;align-items:center;gap:11px}
 .nav-item .ui-icon{color:currentColor;opacity:.86}
-.proof-actions{display:flex;align-items:center;gap:9px;white-space:nowrap}
+.proof-actions{display:flex;align-items:center;gap:9px;white-space:nowrap;flex-wrap:wrap}
 .proof-actions .text-button{font-size:12px;padding:4px 0}
 .proof-actions .text-button+.text-button{border-left:1px solid var(--line);padding-left:9px}
 /* Maintenance replaces the student shell with a centred standalone screen. */
@@ -402,3 +402,13 @@ td > :is(button,a){margin-block:2px}
 }
 .student-history-list li.is-next{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .student-history-list li.is-next>div{min-width:0}
+
+/* At phone widths a row's actions stack instead of running past the card edge:
+   the proofs list wraps its View / Download / Review buttons, and the last cell
+   of any table (the obligations table has the same shape) may wrap its buttons
+   rather than being cut off. */
+@media(max-width:700px){
+  .proof-actions{flex-wrap:wrap}
+  .content table td:last-child{white-space:normal}
+  .content table td:last-child .small-button{margin:2px 0}
+}
