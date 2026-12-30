@@ -302,7 +302,7 @@ td > :is(button,a){margin-block:2px}
 .statement-table .statement-date,.statement-table .statement-money{white-space:nowrap;font-variant-numeric:tabular-nums}
 .statement-table .statement-money{text-align:right;font-weight:650}
 .statement-table .statement-description{min-width:260px;max-width:520px;white-space:normal;overflow-wrap:anywhere}
-@media(max-width:760px){.statement-metrics{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1100px){.statement-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:760px){.statement-metrics{grid-template-columns:minmax(0,1fr)}}
 
 /* Permissions settings: allow capability rows and the admin chip to shrink and wrap at tablet widths. */
 .permission-capability-list,.permission-capability-row,.permission-capability-row>div{min-width:0;max-width:100%}
