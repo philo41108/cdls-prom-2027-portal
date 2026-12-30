@@ -867,7 +867,7 @@ async function studentDetail(id,rows){
  const s=rows.find(x=>x.student_id===id);currentStudentDetail=s;const detail=$('#student-detail');
  detail.innerHTML='<div class="loading-line">Loading complete student profile…</div>';
  const [{data,error},{data:refundRows,error:refundError}]=await Promise.all([
-  supabase.rpc('admin_get_student_dossier',{p_student_id:id}),
+  supabase.rpc('admin_get_student_dossier',{p_student_id:id,p_audit:true}),
   supabase.rpc('admin_student_refunds',{p_student_id:id})
  ]);
  if(error||refundError){detail.innerHTML=`<div class="empty-state">${esc(error?.message||refundError?.message)}</div>`;return;}
