@@ -318,6 +318,17 @@ td > :is(button,a){margin-block:2px}
 
 
 
+/* Restore the desktop shell throughout tablet widths; only table contents stack here. */
+@media(min-width:761px) and (max-width:1100px){
+ .layout{display:flex!important}
+ .sidebar{width:250px!important;min-width:250px!important;max-width:250px!important;flex:0 0 250px!important}
+ .main{flex:1 1 0!important;min-width:0!important;width:auto!important}
+ .topbar{height:98px!important;padding:0 42px!important}
+ .content{padding:34px 42px 60px!important}
+ .sidebar nav{display:grid!important;flex-wrap:initial!important;overflow:visible!important}
+ .sidebar nav>.nav-item{flex:initial!important;max-width:none!important;white-space:normal}
+}
+ 
 /* Responsive tables become labelled record cards before their columns can widen the page. */
 @media(max-width:1100px){
  .content .table-wrap table:not(.student-directory-table){width:100%;min-width:0;max-width:100%;table-layout:fixed;white-space:normal}
