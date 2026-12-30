@@ -409,6 +409,8 @@ td > :is(button,a){margin-block:2px}
    rather than being cut off. */
 @media(max-width:700px){
   .proof-actions{flex-wrap:wrap}
+  .content table td{flex-wrap:wrap}
+  .content table td small{min-width:0}
   .content table td:last-child{white-space:normal;flex-wrap:wrap}
   .content table td:last-child .small-button{margin:2px 0;white-space:nowrap}
 }
