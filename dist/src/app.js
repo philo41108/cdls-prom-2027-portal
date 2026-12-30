@@ -38,7 +38,7 @@ if(typeof MutationObserver!=='undefined'){
 }
 
 let supabase, session, profile, student, activeTab='today', currentStudentDetail=null, impersonation=null, permissionCache={}, studentMaintenanceEnabled=false, paymentIntent=null;
-let routeParams=new URLSearchParams(),pendingRecoveryTokenHash=null,lastResetTokenHash=null;
+let routeParams=new URLSearchParams(),pendingRecoveryTokenHash=null,lastResetTokenHash=null,recoveryNeedsNewPassword=false;
 const paymentProofById=new Map();
 const ROUTE_TABS=new Set(['today','students','money','access','log']);
 const LEGACY_TABS={overview:'today',payments:'today',proofs:'today',finance:'money',statement:'money',accounts:'access',settings:'access',password_resets:'access',audit:'log'};
@@ -271,6 +271,10 @@ function recoveryLinkScreen(message=''){
   const {data,error}=await supabase.auth.verifyOtp({token_hash:tokenHash,type:'recovery'});
   if(error||!data?.session){pendingRecoveryTokenHash=null;history.replaceState(null,'',window.location.pathname+window.location.search);recoveryLinkScreen('This reset link is expired, invalid, or already used. Ask the administrator to generate a new one.');return;}
   pendingRecoveryTokenHash=null;history.replaceState(null,'',window.location.pathname+window.location.search);
+  // A link that verified is a password change, whatever the account says. A
+  // recovery token signs the person in, so the session it creates must not be
+  // usable until a new password is set here.
+  recoveryNeedsNewPassword=true;
   await loadUser();
  };
 }
@@ -294,6 +298,7 @@ async function loadUser(){
   const {data:p,error}=await supabase.from('profiles').select('*').eq('id',session.user.id).maybeSingle();
   if(error||!p||!p.is_active){await supabase.auth.signOut();loginScreen(error?.message||'This account has been deactivated. Contact the Super Admin.');return;}
   profile=p;
+  if(recoveryNeedsNewPassword){recoveryNeedsNewPassword=false;passwordChangeScreen();return;}
   if(profile.must_change_password){passwordChangeScreen();return;}
   if(profile.role==='student'){
     student=null;studentMaintenanceEnabled=false;

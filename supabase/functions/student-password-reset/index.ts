@@ -208,6 +208,18 @@ Deno.serve(async (req) => {
     return answer();
   }
 
+  // A reset link is a password change waiting to happen. Mark the account so a
+  // session created by that link cannot reach the portal without a new password.
+  const { error: flagError } = await admin
+    .from("profiles")
+    .update({ must_change_password: true })
+    .eq("id", profile.id);
+  if (flagError) {
+    console.error("could not mark the account for a password change", flagError.message);
+    await record("failed", false, profile.id, null);
+    return answer();
+  }
+
   const resetUrl = new URL(PORTAL_ORIGIN);
   resetUrl.hash = "reset-password?" + new URLSearchParams({ token_hash: hashedToken }).toString();
   const { text, html } = emailBody(profile.full_name ?? "", resetUrl.toString());

@@ -178,6 +178,18 @@ Deno.serve(async (req) => {
     return json({ error: "Could not create the set-password link" }, 500);
   }
 
+  // The link signs the student in, so mark the account as needing a new
+  // password before it goes out: the session it creates must not reach the
+  // portal without one.
+  const { error: flagError } = await admin
+    .from("profiles")
+    .update({ must_change_password: true })
+    .eq("id", profile.id);
+  if (flagError) {
+    console.error("could not mark the account for a password change", flagError.message);
+    return json({ error: "Could not prepare the account; no email was sent" }, 500);
+  }
+
   const linkUrl = new URL(PORTAL_ORIGIN);
   linkUrl.hash = "reset-password?" + new URLSearchParams({ token_hash: hashedToken }).toString();
   const { text, html } = welcomeBody(firstName(profile.full_name ?? ""), profile.email, linkUrl.toString());
