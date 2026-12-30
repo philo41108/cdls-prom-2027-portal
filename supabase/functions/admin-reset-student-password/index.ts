@@ -8,6 +8,10 @@ const PORTAL_ORIGIN =
   "https://cdls-prom-2027-portal.pages.dev";
 const ALLOWED_ORIGINS = new Set([
   PORTAL_ORIGIN,
+  // A site answers with and without www, and a password reset that fails on one
+  // of them is not worth the risk, so the www form of the configured address is
+  // allowed too.
+  PORTAL_ORIGIN.replace(/^(https:\/\/)(?!www\.)/, "$1www."),
   "https://cdls-prom-2027-portal-live.vercel.app",
 ]);
 // Previews of this portal run on a deployment-specific hostname under the same
