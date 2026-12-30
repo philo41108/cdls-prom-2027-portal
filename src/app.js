@@ -573,7 +573,7 @@ async function studentHome(){
   return o.obligation_type==='late_fee'?'Late fee, after the '+(parent&&parent.due_at?dayMonth(parent.due_at):'deadline')+' deadline':studentTypeLabel(o.obligation_type)+(o.description?' - '+o.description:'');};
  const upcomingList=upcomingUnpaid.length
   ?`<ul class="student-history-list">${upcomingUnpaid.map((o,i)=>`<li${i===0?' class="is-next"':''}><div><b>${egp(o.remaining)}</b><span>Due ${longDate(o.due_at)}</span><span class="student-covered">${esc(upcomingLabel(o))}</span></div>${i===0?'<span class="tag pending">Next</span>':''}</li>`).join('')}</ul>`
-  :(upcoming?`<p class="student-help">Your next deposit is ${egp(upcoming.remaining)} due ${longDate(upcoming.due_at)}, already covered by what you have paid.</p>`:`<p class="student-help">Nothing else is scheduled.</p>`);
+  :(upcoming?`<p class="student-help">${Number(upcoming.remaining)>0?`Your next deposit is ${egp(upcoming.remaining)} due ${longDate(upcoming.due_at)}, already covered by what you have paid.`:`Your next deposit is due ${longDate(upcoming.due_at)}, already covered by what you have paid.`}</p>`:`<p class="student-help">Nothing else is scheduled.</p>`);
  const paidRows=(d.payments||[]).filter(p=>['confirmed','reversal'].includes(p.status)).sort((a,b)=>String(b.payment_date||'').localeCompare(String(a.payment_date||'')));
  const history=paidRows.length
   ?`<ul class="student-history-list">${paidRows.map(p=>`<li class="${Number(p.amount_minor)<0?'is-reversal':''}"><div><b>${Number(p.amount_minor)<0?'Money taken back':egp(p.amount_minor)}</b><span>${longDate(p.payment_date)}${p.payment_reference?' · '+esc(p.payment_reference):''}</span><span class="student-covered">${esc(studentCoverage(d,p))}</span></div></li>`).join('')}</ul>`
