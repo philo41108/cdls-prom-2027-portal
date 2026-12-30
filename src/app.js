@@ -1384,7 +1384,7 @@ $('.content').querySelectorAll('[data-delete-round]').forEach(b=>b.onclick=async
 
 }
 
-function plainStatementDescription(text){const raw=String(text||'').trim();const map={'Automatic: instalment overdue again':'Late fee added: the deposit was still unpaid after its deadline','Automatic: instalment no longer overdue':'Late fee removed: the deposit was paid after all','Waiver reinstatement':'A waived amount was put back'};return map[raw]||raw;}
+function plainStatementDescription(text){const raw=String(text||'').trim();const map={'Automatic: instalment overdue again':'Late fee added: the deposit was still unpaid after its deadline','Automatic: instalment no longer overdue':'Late fee removed: the deposit was paid after all','Waiver reinstatement':'A waived amount was put back'};if(map[raw])return map[raw];const stripped=raw.replace(/\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*$/i,'').trim();if(/^approved proof$/i.test(stripped))return 'Approved from a payment proof';return stripped||raw;}
 function statementTypeLabel(type){
  const labels={payment:'Payment',payment_reversal:'Payment reversed',payment_refund:'Refund',refund:'Refund',obligation:'Charge added',waiver:'Amount waived',waiver_reinstatement:'Amount put back'};
  return labels[type]||titleCase(String(type||'entry'));
