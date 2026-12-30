@@ -1384,8 +1384,9 @@ $('.content').querySelectorAll('[data-delete-round]').forEach(b=>b.onclick=async
 
 }
 
+function plainStatementDescription(text){const raw=String(text||'').trim();const map={'Automatic: instalment overdue again':'Late fee added: the deposit was still unpaid after its deadline','Automatic: instalment no longer overdue':'Late fee removed: the deposit was paid after all','Waiver reinstatement':'A waived amount was put back'};return map[raw]||raw;}
 function statementTypeLabel(type){
- const labels={payment:'Payment',payment_reversal:'Payment reversal',payment_refund:'Refund',refund:'Refund',obligation:'Obligation',waiver:'Waiver',waiver_reinstatement:'Waiver reinstatement'};
+ const labels={payment:'Payment',payment_reversal:'Payment reversed',payment_refund:'Refund',refund:'Refund',obligation:'Charge added',waiver:'Amount waived',waiver_reinstatement:'Amount put back'};
  return labels[type]||titleCase(String(type||'entry'));
 }
 function statementDate(value){
@@ -1435,8 +1436,8 @@ async function statementPage(){
   ${metric('Money out',money(moneyOut),'Reversals and refunds','')}
   ${metric('Balance of student money held by the committee',money(balance),'Money held for students, not the prom’s own balance.','blue')}
  </div>
- <div class="panel"><div class="panel-head"><div><h3>All student transactions</h3><p>Obligations and waivers are shown for context and do not change the cash balance.</p></div></div>
-  ${rows.length?`<div class="table-wrap"><table class="statement-table"><thead><tr><th>Date</th><th>Student</th><th>Type</th><th>Description</th><th>Amount</th><th>Balance</th></tr></thead><tbody>${rows.map(entry=>`<tr><td class="statement-date">${statementDate(entry.date)}</td><td>${esc(entry.student_name)}</td><td>${esc(statementTypeLabel(entry.type))}</td><td class="statement-description">${esc(entry.description||'—')}</td><td class="statement-money">${money(entry.amount_minor)}</td><td class="statement-money">${money(entry.statement_balance_minor)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">Nothing recorded yet.</div>'}
+ <div class="panel"><div class="panel-head"><div><h3>All student transactions</h3><p>Charges and waivers are shown for context and do not change the cash balance.</p></div></div>
+  ${rows.length?`<div class="table-wrap"><table class="statement-table"><thead><tr><th>Date</th><th>Student</th><th>Type</th><th>Description</th><th>Amount</th><th>Balance</th></tr></thead><tbody>${rows.map(entry=>`<tr><td class="statement-date">${statementDate(entry.date)}</td><td>${esc(entry.student_name)}</td><td>${esc(statementTypeLabel(entry.type))}</td><td class="statement-description">${esc(plainStatementDescription(entry.description)||'—')}</td><td class="statement-money">${money(entry.amount_minor)}</td><td class="statement-money">${money(entry.statement_balance_minor)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">Nothing recorded yet.</div>'}
  </div>`;
 }
 
