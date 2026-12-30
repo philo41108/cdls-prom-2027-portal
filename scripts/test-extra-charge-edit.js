@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
 const app=await readFile('src/app.js','utf8');
-const migration=await readFile('supabase/migrations/20261229173000_edit_extra_charge_allocation_in_place.sql','utf8');
+const migration=await readFile('supabase/migrations/20261229173138_edit_extra_charge_allocation_in_place.sql','utf8');
 const handler=app.slice(app.indexOf("detail.querySelectorAll('[data-edit-extra-charge]'"),app.indexOf("detail.querySelectorAll('[data-remove-obligation]'"));
 
 assert.match(migration,/public\.require_super_admin\(\)/,'only Super Admins may edit an extra charge');
