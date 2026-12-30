@@ -1407,6 +1407,26 @@ $('.content').querySelectorAll('[data-delete-round]').forEach(b=>b.onclick=async
 }
 
 function plainStatementDescription(text){const raw=String(text||'').trim();const map={'Automatic: instalment overdue again':'Late fee added: the deposit was still unpaid after its deadline','Automatic: instalment no longer overdue':'Late fee removed: the deposit was paid after all','Waiver reinstatement':'A waived amount was put back'};if(map[raw])return map[raw];const stripped=raw.replace(/\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*$/i,'').trim();if(/^approved proof$/i.test(stripped))return 'Approved from a payment proof';return stripped||raw;}
+// The Statement is read by people, so a line says what kind of movement it was,
+// never the free-text note an action happened to carry. Notes hold committee
+// shorthand, record identifiers and test language; none of that belongs on a
+// statement. A charge keeps its own name, because that is what the student was
+// charged for.
+function statementEntryLabel(entry){
+ const type=String(entry.type||'');
+ const note=String(entry.description||'');
+ if(type==='payment')return /proof/i.test(note)?'Payment approved from a proof':'Payment received';
+ if(type==='payment_reversal')return 'Payment reversed';
+ if(type==='payment_refund'||type==='refund')return 'Refunded to the student';
+ if(type==='waiver')return 'Amount waived';
+ if(type==='waiver_reinstatement')return 'Amount put back';
+ if(type==='obligation'){
+  const name=note.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,' ').replace(/\s+/g,' ').replace(/^[\s:–-]+|[\s:–-]+$/g,'').trim();
+  const internal=/\b(test|qa|repro|reversal-fix|dummy|sample|todo|fixme)\b/i.test(name)||name.length>70;
+  return name&&!internal?name:'Charge added';
+ }
+ return 'Entry';
+}
 function statementTypeLabel(type){
  const labels={payment:'Payment',payment_reversal:'Payment reversed',payment_refund:'Refund',refund:'Refund',obligation:'Charge added',waiver:'Amount waived',waiver_reinstatement:'Amount put back'};
  return labels[type]||titleCase(String(type||'entry'));
@@ -1459,7 +1479,7 @@ async function statementPage(){
   ${metric('Balance of student money held by the committee',money(balance),'Money held for students, not the prom’s own balance.','blue')}
  </div>
  <div class="panel"><div class="panel-head"><div><h3>All student transactions</h3><p>Charges and waivers are shown for context and do not change the cash balance.</p></div></div>
-  ${rows.length?`<div class="table-wrap"><table class="statement-table"><thead><tr><th>Date</th><th>Student</th><th>Type</th><th>Description</th><th>Amount</th><th>Balance</th></tr></thead><tbody>${rows.map(entry=>`<tr><td class="statement-date">${statementDate(entry.date)}</td><td>${esc(entry.student_name)}</td><td>${esc(statementTypeLabel(entry.type))}</td><td class="statement-description">${esc(plainStatementDescription(entry.description)||'—')}</td><td class="statement-money">${money(entry.amount_minor)}</td><td class="statement-money">${money(entry.statement_balance_minor)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">Nothing recorded yet.</div>'}
+  ${rows.length?`<div class="table-wrap"><table class="statement-table"><thead><tr><th>Date</th><th>Student</th><th>Type</th><th>What happened</th><th>Amount</th><th>Balance</th></tr></thead><tbody>${rows.map(entry=>`<tr><td class="statement-date">${statementDate(entry.date)}</td><td>${esc(entry.student_name)}</td><td>${esc(statementTypeLabel(entry.type))}</td><td class="statement-description">${esc(statementEntryLabel(entry))}</td><td class="statement-money">${money(entry.amount_minor)}</td><td class="statement-money">${money(entry.statement_balance_minor)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">Nothing recorded yet.</div>'}
  </div>`;
 }
 
