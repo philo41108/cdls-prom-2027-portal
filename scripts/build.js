@@ -23,6 +23,8 @@ await cp('src', 'dist/src', { recursive: true });
 // The site's own icon set: the browser tab, and the home-screen icon on iOS.
 await cp('icons', 'dist/icons', { recursive: true });
 await cp('icons/favicon.ico', 'dist/favicon.ico');
+// The link-preview picture shared by WhatsApp and iMessage.
+await cp('images', 'dist/images', { recursive: true });
 
 try {
   await access('node_modules/jszip/dist/jszip.min.js');
