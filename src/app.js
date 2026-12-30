@@ -10,21 +10,32 @@ const localDateInputValue=()=>{const now=new Date();return `${now.getFullYear()}
 const esc = (v='') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 const app = $('#app');
-function updateTableScrollCue(wrap){
- const hasMore=wrap.scrollWidth>wrap.clientWidth+1&&wrap.scrollLeft+wrap.clientWidth<wrap.scrollWidth-1;
- wrap.classList.toggle('has-more-right',hasMore);
+function applyTableDataLabels(root){
+ root.querySelectorAll('table').forEach(table=>{
+  const headerRows=table.tHead?.rows;
+  const headers=headerRows?.length?[...headerRows[headerRows.length-1].cells]:[];
+  if(!headers.length)return;
+  const labels=headers.map(cell=>cell.textContent.trim());
+  table.querySelectorAll('tbody tr').forEach(row=>{
+   [...row.cells].forEach((cell,index)=>{
+    if(labels[index])cell.setAttribute('data-label',labels[index]);
+   });
+  });
+ });
 }
-function refreshTableScrollCues(){
- app.querySelectorAll('.content .table-wrap').forEach(updateTableScrollCue);
-}
-app.addEventListener('scroll',event=>{
- const wrap=event.target;
- if(wrap instanceof HTMLElement&&wrap.matches('.content .table-wrap'))updateTableScrollCue(wrap);
-},true);
+let tableLabelObserverTimer;
 if(typeof MutationObserver!=='undefined'){
- new MutationObserver(refreshTableScrollCues).observe(app,{childList:true,subtree:true});
+ const tableLabelObserver=new MutationObserver(()=>{
+  clearTimeout(tableLabelObserverTimer);
+  tableLabelObserverTimer=setTimeout(()=>{
+   const content=app.querySelector('.content');
+   if(content)applyTableDataLabels(content);
+  },40);
+ });
+ tableLabelObserver.observe(app,{childList:true,subtree:true});
+ const initialContent=app.querySelector('.content');
+ if(initialContent)applyTableDataLabels(initialContent);
 }
-window.addEventListener('resize',refreshTableScrollCues);
 
 let supabase, session, profile, student, activeTab='overview', currentStudentDetail=null, impersonation=null, permissionCache={}, studentMaintenanceEnabled=false, paymentIntent=null;
 let routeParams=new URLSearchParams(),pendingRecoveryTokenHash=null;
