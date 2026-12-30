@@ -52,7 +52,7 @@ select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='ht
 
 .avatar-menu-wrap{position:relative}.avatar-menu{position:absolute;right:0;top:calc(100% + 10px);width:220px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 36px #17203324;padding:8px;z-index:30}.avatar-menu[hidden]{display:none}.avatar-menu-user{padding:9px 10px 12px;border-bottom:1px solid var(--line);margin-bottom:6px;min-width:0}.avatar-menu-user b,.avatar-menu-user small{display:block;overflow-wrap:anywhere}.avatar-menu-user b{font-size:12px;color:var(--ink)}.avatar-menu-user small{font-size:10px;color:var(--muted);margin-top:4px}.avatar-menu-signout{width:100%;text-align:left;border:0;background:#fff;color:#b33b42;padding:10px;border-radius:8px;font-weight:700;font-size:12px;cursor:pointer}.avatar-menu-signout:hover{background:#fff1f1}.mobile-account{display:none!important}@media(max-width:760px){.sidebar{padding-bottom:10px}.topbar{height:78px}.content{padding-top:22px}.content .table-wrap{display:block;width:100%;max-width:100%;overflow:visible}.metrics-grid .metric{min-width:0}.metrics-grid .metric strong{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}}
 /* Student directory: narrow rows stack into a readable two-column card layout. */
-@media(max-width:760px){
+@media(max-width:1100px){
  .content .student-directory-table{width:100%;min-width:0!important;table-layout:fixed;white-space:normal}
  .content .student-directory-table thead{display:none!important}
  .content .student-directory-table tbody tr{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;column-gap:14px;row-gap:7px;border-bottom:1px solid #f0f2f6;padding:12px 0}
@@ -282,9 +282,10 @@ td > :is(button,a){margin-block:2px}
 
 /* Global deadline extension: use the full card row, with a fixed date and flexible reason field. */
 #global-extension-form{display:flex;align-items:end;flex-wrap:wrap;width:100%;min-width:0;}
-#global-extension-form>.global-extension-date-field{flex:0 0 170px;width:170px;min-width:0;}
+#global-extension-form>.global-extension-date-field{flex:0 0 170px;width:170px;min-width:0;max-width:100%;box-sizing:border-box;}
 #global-extension-form>.global-extension-date-field label,
-#global-extension-form>.global-extension-reason-field label{white-space:nowrap;}
+#global-extension-form>.global-extension-reason-field label{white-space:normal;max-width:100%;overflow-wrap:anywhere;}
+#global-extension-form>.global-extension-date-field input[type="date"]{display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box;}
 #global-extension-form>.global-extension-reason-field{flex:1 1 0;min-width:0;width:auto;}
 #global-extension-form>.global-extension-reason-field input{min-width:0;width:100%;}
 #global-extension-form>button{flex:0 0 auto;white-space:nowrap;}
@@ -317,8 +318,8 @@ td > :is(button,a){margin-block:2px}
 
 
 
-/* Phone tables become labelled record cards; the directory keeps its established layout. */
-@media(max-width:760px){
+/* Responsive tables become labelled record cards before their columns can widen the page. */
+@media(max-width:1100px){
  .content .table-wrap table:not(.student-directory-table){width:100%;min-width:0;max-width:100%;table-layout:fixed;white-space:normal}
  .content .table-wrap table:not(.student-directory-table) thead{display:none}
  .content .table-wrap table:not(.student-directory-table) tbody tr{display:block;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 10px;background:var(--white)}
