@@ -480,7 +480,11 @@ async function openPaymentProof(id,download=false){
    const blob=await fetchPaymentProofBlob(proof),url=URL.createObjectURL(blob),anchor=document.createElement('a');
    anchor.href=url;anchor.download=filename;document.body.appendChild(anchor);anchor.click();anchor.remove();
    setTimeout(()=>URL.revokeObjectURL(url),1000);
-  }catch(error){toast('The proof could not be downloaded. Please try again.','error');}
+  }catch(error){
+   // A missing file is not a network hiccup: saying "try again" would be a lie.
+   const gone=/HTTP 4\d\d/.test(String(error&&error.message||''));
+   toast(gone?'The proof file is unavailable. The record has not been changed.':'The proof could not be downloaded. Please try again.','error');
+  }
   finally{if(button){button.disabled=false;button.textContent='Download';}}
   return;
  }
