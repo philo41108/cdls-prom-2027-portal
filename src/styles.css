@@ -410,5 +410,5 @@ td > :is(button,a){margin-block:2px}
 @media(max-width:700px){
   .proof-actions{flex-wrap:wrap}
   .content table td:last-child{white-space:normal}
-  .content table td:last-child .small-button{margin:2px 0}
+  .content table td:last-child .small-button{margin:2px 0;white-space:nowrap}
 }
