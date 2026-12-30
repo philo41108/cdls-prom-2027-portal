@@ -162,7 +162,9 @@ Deno.serve(async (req) => {
     });
     await admin.from("student_password_reset_requests").insert({
       typed_email: email,
-      typed_name: profile?.full_name ?? "",
+      // A row is written even when nobody matched, so typed_name must satisfy its
+      // non-empty rule. It is never shown; the page shows the typed email.
+      typed_name: profile?.full_name?.trim() || "Not provided",
       status: outcome,
       outcome,
       source: "self_service",
