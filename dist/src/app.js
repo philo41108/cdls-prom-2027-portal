@@ -1538,6 +1538,6 @@ if(SUPABASE_PUBLISHABLE_KEY==='REPLACE_WITH_SUPABASE_PUBLISHABLE_KEY'){
 }else{
  pendingRecoveryTokenHash=readRecoveryTokenHash();
  supabase=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
- supabase.auth.onAuthStateChange((_event,s)=>{session=s;if(!s){profile=null;student=null;impersonation=null;loginScreen();}});
+ supabase.auth.onAuthStateChange((_event,s)=>{session=s;if(!s){profile=null;student=null;impersonation=null;if(pendingRecoveryTokenHash)return;loginScreen();}});
  loadUser();
 }
