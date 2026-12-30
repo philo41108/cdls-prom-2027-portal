@@ -163,10 +163,10 @@ begin
           from public.obligation_waivers w where w.obligation_id=v_parent.id
         ),0)
         -coalesce((
-          select sum(a.amount_minor)
+          select sum(a.amount_minor+coalesce((select sum(ra.amount_minor) from public.payment_allocations ra where ra.reverses_allocation_id=a.id),0))
           from public.payment_allocations a join public.payments p on p.id=a.payment_id
           where a.obligation_id=v_parent.id
-            and p.status::text in ('confirmed','reversal')
+            and p.status::text='confirmed'
             and p.payment_date<=v_parent.due_at
         ),0),
         0
