@@ -550,7 +550,7 @@ async function studentHome(){
   ?`<a class="primary student-pay-button" href="${esc(pay.link)}" target="_blank" rel="noopener">${payTotal>0?`Pay ${egp(payTotal)} with InstaPay`:'Pay with InstaPay'} ${uiIcon('arrow-right')}</a>`
   :`<p class="student-help">The committee has not set the InstaPay link yet. Ask them for it and send the receipt below.</p>`;
  const payBlock=`${payButton}<p class="student-help">${payTotal>0?'Pay, then send the receipt below so the committee can mark it off.':'You can pay any amount at any time, then send the receipt below.'}</p>`;
- const qr=pay.qrUrl?`<details class="student-qr"><summary>Or scan the InstaPay code</summary><figure><img src="${esc(pay.qrUrl)}" alt="InstaPay payment QR code" width="220" height="236"><figcaption>${payTotal>0?`Scan this to pay ${egp(payTotal)}.`:'Scan this to pay any amount.'}</figcaption></figure></details>`:'';
+ const qr=pay.qrUrl?`<details class="student-qr"><summary>Or scan the InstaPay code</summary><figure><img src="${esc(pay.qrUrl)}" alt="InstaPay payment QR code" width="220" height="236" onerror="this.closest('details').remove()"><figcaption>${payTotal>0?`Scan this to pay ${egp(payTotal)}.`:'Scan this to pay any amount.'}</figcaption></figure></details>`:'';
  const pendingProofs=(d.proofs||[]).filter(p=>p.status==='pending');
  const proofBlock=`
   <div class="student-proof-wrap">
