@@ -163,6 +163,12 @@ $function$;
 
 revoke all on function public.begin_password_reset_attempt(text,text) from public, anon, authenticated;
 revoke all on function public.finish_password_reset_attempt(bigint,boolean,text) from public, anon, authenticated;
+-- The reset function runs with the service role, which needs its own grant: revoking from
+-- public removes the default grant that the service role would otherwise inherit.
+grant execute on function public.begin_password_reset_attempt(text,text) to service_role;
+grant execute on function public.finish_password_reset_attempt(bigint,boolean,text) to service_role;
+-- The reset function also writes the history row itself, so it needs insert on that table.
+grant insert on table public.student_password_reset_requests to service_role;
 revoke all on function public.mark_password_reset_redeemed(text) from public;
 grant execute on function public.mark_password_reset_redeemed(text) to anon, authenticated;
 
