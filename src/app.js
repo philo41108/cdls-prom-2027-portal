@@ -1186,7 +1186,7 @@ async function financePage(){
  const dossierCache=new Map();
  if(allowed.view_financial_records){
    await Promise.all(directory.map(async s=>{
-     const {data,error}=await supabase.rpc('admin_get_student_dossier',{p_student_id:s.student_id});
+     const {data,error}=await supabase.rpc('admin_get_student_dossier',{p_student_id:s.student_id,p_audit:false});
      if(error)throw error;
      dossierCache.set(s.student_id,{data,error:null});
    }));
@@ -1204,7 +1204,7 @@ async function financePage(){
  const financeProofs=[...dossierCache.values()].flatMap(x=>x.data?.proofs||[]);
  const lateFees=allowed.view_financial_records? (await Promise.all((obligations.data||[]).filter(ob=>ob.obligation_type==='late_fee').map(async ob=>{
    let dossier=dossierCache.get(ob.student_id)?.data;
-   if(!dossier){const {data,error}=await supabase.rpc('admin_get_student_dossier',{p_student_id:ob.student_id});if(error)throw error;dossier=data;}
+   if(!dossier){const {data,error}=await supabase.rpc('admin_get_student_dossier',{p_student_id:ob.student_id,p_audit:false});if(error)throw error;dossier=data;}
    const detail=(dossier?.obligations||[]).find(x=>x.obligation?.id===ob.id);
    if(!detail)throw new Error('Could not find late-fee obligation in the authorized student dossier.');
    const paid=(detail.allocations||[]).reduce((sum,a)=>sum+Number(a.amount_minor||0),0);
