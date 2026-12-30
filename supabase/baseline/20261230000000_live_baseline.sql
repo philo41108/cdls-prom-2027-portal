@@ -1,5 +1,5 @@
 -- Live baseline of the CDLS Prom 2027 portal database, captured from production
--- (project zthlqzhpuyngbzjrxq, PostgreSQL 17.12) on 2026-12-30.
+-- (project zthlqzhpuyngzbzjrjxq, PostgreSQL 17.12) on 2026-12-30.
 --
 -- Purpose: rebuilding from this repository must produce the database that is
 -- actually running. The migrations in supabase/migrations/ are a history of
