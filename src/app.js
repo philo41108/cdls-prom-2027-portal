@@ -578,7 +578,7 @@ async function studentDetail(id,rows){
 async function startImpersonation(studentId){
  const {data:sessionId,error}=await supabase.rpc('start_student_impersonation',{p_student_id:studentId});
  if(error){toast(error.message,'error');return;}
- impersonation={sessionId,studentId};navigateRoute('overview',{}, {replace:true});
+ impersonation={sessionId,studentId};navigateRoute('overview',{}, {replace:true});await loadTab();
 }
 async function stopImpersonation(){
  if(!impersonation)return;const {error}=await supabase.rpc('end_student_impersonation',{p_session_id:impersonation.sessionId});
