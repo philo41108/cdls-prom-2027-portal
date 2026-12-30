@@ -1502,8 +1502,8 @@ async function passwordResetRequestsPage(){
  const matchedStudent=r=>r.matched_student_id?`${esc(r.matched_name||'Student')} · Student ${esc(r.matched_number||'—')}`:r.student_number?`Student ${esc(r.student_number)}`:resolvedLabel(r);
  const displayedEmail=r=>r.typed_email||r.matched_number||r.student_number||'—';
  const row=r=>`<tr><td><b>${esc(displayedEmail(r))}</b></td><td>${matchedStudent(r)}</td><td>${new Date(r.requested_at).toLocaleString()}</td><td><div class='detail-actions'><button class='small-button' data-approve-reset='${r.id}'>Approve & generate link</button><button class='small-button danger-button' data-reject-reset='${r.id}'>Reject</button></div></td></tr>`;
- const unlinkedRow=r=>`<tr><td><b>${esc(displayedEmail(r))}</b></td><td>${resolvedLabel(r)}</td><td>${new Date(r.requested_at).toLocaleString()}</td><td><button class='small-button' data-generate-reset='${r.id}'>Generate link</button></td></tr>`;
- const issuedRow=r=>`<tr><td><b>${esc(displayedEmail(r))}</b></td><td>${resolvedLabel(r)}</td><td>${new Date(r.reset_link_generated_at).toLocaleString()}</td><td><button class='small-button' data-reissue-reset='${r.id}'>Reissue link</button></td></tr>`;
+ const unlinkedRow=r=>`<tr><td><b>${esc(displayedEmail(r))}</b></td><td>${resolvedLabel(r)}</td><td>${new Date(r.requested_at).toLocaleString()}</td><td><div class='detail-actions'><button class='small-button' data-generate-reset='${r.id}'>Generate link</button><button class='small-button danger-button' data-clear-reset='${r.id}'>Clear request</button></div></td></tr>`;
+ const issuedRow=r=>`<tr><td><b>${esc(displayedEmail(r))}</b></td><td>${resolvedLabel(r)}</td><td>${new Date(r.reset_link_generated_at).toLocaleString()}</td><td><div class='detail-actions'><button class='small-button' data-reissue-reset='${r.id}'>Reissue link</button><button class='small-button danger-button' data-clear-reset='${r.id}'>Clear request</button></div></td></tr>`;
  $('.content').innerHTML=`<div class='welcome-row'><div><span class='eyebrow'>ACCOUNT ACCESS</span><h2>Password reset requests</h2><p>These are unverified claims. Check the typed email and independently verify the person before approving.</p></div><span class='student-tag'>${pending.length} pending</span></div><div class='panel'><div class='panel-head'><div><h3>Pending requests</h3><p>Email as entered, matched student account and time submitted.</p></div></div><div class='table-wrap'><table><thead><tr><th>Email as typed</th><th>Matched student</th><th>Time pressed</th><th>Actions</th></tr></thead><tbody>${pending.map(row).join('')||'<tr><td colspan=\'4\' class=\'empty-inline\'>No pending password reset requests.</td></tr>'}</tbody></table></div></div><div class='panel'><div class='panel-head'><div><h3>Approved, link not generated</h3><p>These requests were approved but still need a reset link.</p></div></div><div class='table-wrap'><table><thead><tr><th>Email as typed</th><th>Matched student</th><th>Time pressed</th><th>Actions</th></tr></thead><tbody>${(unlinked||[]).map(unlinkedRow).join('')||'<tr><td colspan=\'4\' class=\'empty-inline\'>No approved requests are waiting for a link.</td></tr>'}</tbody></table></div></div><div class='panel'><div class='panel-head'><div><h3>Link already issued</h3><p>A link is shown once. If the student lost it before using it, reissue a fresh one for the same approved request.</p></div></div><div class='table-wrap'><table><thead><tr><th>Email as typed</th><th>Matched student</th><th>Link issued</th><th>Actions</th></tr></thead><tbody>${(issued||[]).map(issuedRow).join('')||'<tr><td colspan=\'4\' class=\'empty-inline\'>No links have been issued.</td></tr>'}</tbody></table></div></div>`;
  const generate=async requestId=>{
   const request=allRequests.find(x=>x.id===requestId);if(!request)return;
@@ -1530,6 +1530,16 @@ async function passwordResetRequestsPage(){
   const {error}=await supabase.rpc('admin_reissue_student_password_reset_link',{p_request_id:button.dataset.reissueReset});
   if(error){toast(error.message,'error');await passwordResetRequestsPage();return;}
   await generate(button.dataset.reissueReset);
+ });
+ $('.content').querySelectorAll('[data-clear-reset]').forEach(button=>button.onclick=async()=>{
+  const request=allRequests.find(x=>x.id===button.dataset.clearReset);if(!request)return;
+  const v=await showPortalDialog({title:'Clear this reset request',description:'Remove this approved request from the list. The student account is not changed, and any link already issued for it stops being shown here. The reason is kept in the log.',fields:[{name:'reason',label:'Reason for clearing it'}],submitLabel:'Clear request',danger:true});
+  if(v===null)return;
+  const reason=String(v.reason||'').trim();if(reason.length<3){toast('Give a short reason for the log.','error');return;}
+  button.disabled=true;
+  const {error}=await supabase.rpc('admin_clear_student_password_reset_request',{p_request_id:request.id,p_reason:reason});
+  if(error){toast(error.message,'error');button.disabled=false;return;}
+  toast('Request cleared.');await passwordResetRequestsPage();
  });
  $('.content').querySelectorAll('[data-reject-reset]').forEach(button=>button.onclick=async()=>{
   const request=pending.find(x=>x.id===button.dataset.rejectReset);if(!request)return;
