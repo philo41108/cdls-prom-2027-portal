@@ -1279,7 +1279,7 @@ $('.content').querySelectorAll('[data-delete-round]').forEach(b=>b.onclick=async
  async function fetchExport(){const {data,error}=await supabase.rpc('admin_export_financial_data');if(error)throw error;const {data:recorders,error:recordersError}=await supabase.rpc('admin_export_recorder_names');if(recordersError)throw recordersError;data.recorder_names=recorders||{};return data;}
  function downloadBlob(blob,name){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;a.rel='noopener';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000);}
  function rowsCsv(rows){if(!rows?.length)return '';const keys=[...new Set(rows.flatMap(x=>Object.keys(x)))];return [keys.join(','),...rows.map(row=>keys.map(k=>{let v=row[k];if(v&&typeof v==='object')v=JSON.stringify(v);return '"'+String(v??'').replace(/"/g,'""')+'"';}).join(','))].join('\r\n');}
- $('#export-csv')?.addEventListener('click',async()=>{try{const d=await fetchExport();for(const [k,v] of Object.entries(d))downloadBlob(new Blob([rowsCsv(v)],{type:'text/csv;charset=utf-8'}),`prom-2027-${k}.csv`);toast('CSV exports generated.');}catch(e){toast(e.message,'error');}});
+ $('#export-csv')?.addEventListener('click',async()=>{try{const d=await fetchExport();for(const [k,v] of Object.entries(d)){const rows=Array.isArray(v)?v:(v&&typeof v==='object'?[v]:[]);downloadBlob(new Blob([rowsCsv(rows)],{type:'text/csv;charset=utf-8'}),`prom-2027-${k}.csv`);}toast('CSV exports generated.');}catch(e){toast(e.message,'error');}});
  $('#export-workbook')?.addEventListener('click',async()=>{
    try{
     const d=await fetchExport();
