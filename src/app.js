@@ -649,11 +649,11 @@ async function accountsPage(){
   const {data,error}=await supabase.rpc('admin_reset_committee_password',{p_profile_id:b.dataset.resetCommittee});
   b.disabled=false;
   if(error){toast(error.message,'error');return;}
-  await showPortalDialog({
-    title:'New password',
-    description:`A new password for ${data.full_name||b.dataset.name} (${data.email||b.dataset.email}) is shown below. It is shown once and never stored. Hand it over privately.`,
-    fields:[{name:'password',label:'New password',value:data.password}],
-    submitLabel:'Done'
+  await showPortalMessage({
+    title:'New password generated',
+    content:`<p class="muted-text">A new password has been generated for ${esc(data.full_name||b.dataset.name)} (${esc(data.email||b.dataset.email)}) and written to the account. Copy it now: it is shown once and cannot be retrieved again. If it is lost, reset the password again.</p><label>Email</label><div class="credential-value">${esc(data.email||b.dataset.email)}</div><label>New password</label><div class="credential-value password-value">${esc(data.password)}</div>`,
+    copyText:data.password,
+    copyLabel:'Copy password'
   });
   toast('Password reset. Share the new password with them privately.');
  });
