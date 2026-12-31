@@ -837,7 +837,25 @@ async function createStudentLoginDialog(refresh){
   return;
  }
  if(!data?.success||!data?.temporary_password){toast('The server may have created this account but did not return its credentials. Check the list before retrying.','error');await refresh();return;}
- await showPortalMessage({title:'Student login created',content:`<p class="muted-text">Share these with ${esc(String(v.name||'').trim())} privately. The password is shown once and must be changed at first sign-in.</p><label>Email</label><div class="credential-value">${esc(data.email)}</div><label>Temporary password</label><div class="credential-value password-value">${esc(data.temporary_password)}</div>`,copyText:'Email: '+data.email+'\nTemporary password: '+data.temporary_password,copyLabel:'Copy credentials'});
+ // Same credential dialog shape as the committee flow: the temporary password,
+ // a copy button, and a button that really sends the welcome mail so the student
+ // can set their own password instead of the admin passing one on.
+ let host=document.getElementById('credential-modal');
+ if(!host){host=document.createElement('div');host.id='credential-modal';document.body.appendChild(host);}
+ const who=String(v.name||'').trim();
+ host.innerHTML='<div class="modal-backdrop"><div class="modal"><div class="panel-head"><div><span class="eyebrow">ACCOUNT CREATED</span><h3>Temporary login credentials</h3></div></div><div class="notice">Share these with '+esc(who)+' privately. The password is shown once and must be changed at first sign-in.</div><div class="notice">The welcome email carries a single-use link, so the student sets their own password instead of you passing one on.</div><label>Email</label><div class="credential-value">'+esc(data.email)+'</div><label>Temporary password</label><div class="credential-value password-value">'+esc(data.temporary_password)+'</div><div id="sw-result"></div><div class="modal-actions"><button class="small-button" type="button" id="sw-send">Send welcome email</button><button class="small-button" type="button" id="sw-copy">Copy credentials</button><button class="primary" type="button" id="sw-done">Done</button></div></div></div>';
+ const swResult=$('#sw-result');
+ $('#sw-send').onclick=async e=>{
+  const b=e.currentTarget;const label=b.textContent;b.disabled=true;b.textContent='Sending…';
+  try{
+   const res=await supabase.functions.invoke('student-welcome-email',{body:{user_id:data.user_id}});
+   const problem=res.error||res.data?.error;
+   swResult.innerHTML=problem?`<div class="notice warning">${esc(plainMessage(problem.message||problem))}</div>`:`<div class="notice">Welcome email sent to ${esc(res.data?.sent_to||data.email)}. It is safe to send again; each send issues a fresh link.</div>`;
+  }catch(err){swResult.innerHTML=`<div class="notice warning">${esc(err?.message||String(err))}</div>`;}
+  b.disabled=false;b.textContent=label;
+ };
+ $('#sw-copy').onclick=async()=>{try{await navigator.clipboard.writeText('Email: '+data.email+'\nTemporary password: '+data.temporary_password);toast('Credentials copied.');}catch{toast('Clipboard access was unavailable.','error');}};
+ $('#sw-done').onclick=async()=>{host.innerHTML='';await refresh();};
  await refresh();
 }
 
