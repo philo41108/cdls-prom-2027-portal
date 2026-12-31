@@ -19,7 +19,9 @@ returns table(
   invite_sent_at timestamptz,
   invite_send_count bigint,
   must_change_password boolean,
-  last_sign_in_at timestamptz
+  last_sign_in_at timestamptz,
+  reset_sent_at timestamptz,
+  reset_send_count bigint
 )
 language plpgsql
 security definer
@@ -44,7 +46,9 @@ begin
            inv.sent_at,
            coalesce(inv.sends, 0)::bigint,
            coalesce(p.must_change_password, false),
-           u.last_sign_in_at
+           u.last_sign_in_at,
+           rst.sent_at,
+           coalesce(rst.sends, 0)::bigint
     from public.profiles p
     left join public.students s on s.profile_id = p.id
     left join auth.users u on u.id = p.id
@@ -55,6 +59,13 @@ begin
         and a.entity_id::text = p.id::text
         and a.action_key in ('student_welcome_email_sent', 'account_setup_link_generated')
     ) inv on true
+    left join lateral (
+      select max(a.created_at) as sent_at, count(*) as sends
+      from public.audit_logs a
+      where a.entity_type = 'profile'
+        and a.entity_id::text = p.id::text
+        and a.action_key = 'password_reset_email_sent'
+    ) rst on true
     order by p.full_name nulls last, p.email;
 end
 $function$;

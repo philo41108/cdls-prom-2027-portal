@@ -258,6 +258,16 @@ Deno.serve(async (req) => {
     return answer();
   }
 
+  // The Mail page reads this to show who has been emailed a reset link and when.
+  const { error: auditError } = await admin.from("audit_logs").insert({
+    actor_type: "system",
+    action_key: "password_reset_email_sent",
+    entity_type: "profile",
+    entity_id: profile.id,
+    metadata: { source: "password-reset", email: profile.email },
+  });
+  if (auditError) console.error("password reset audit insert failed", auditError.message);
+
   await record("sent", true, profile.id, hashedToken);
   return answer();
 });
