@@ -655,3 +655,21 @@ td,th,td b,td small,td div,td span,p,li,label{overflow-wrap:break-word;word-brea
 .modal-actions{flex-wrap:wrap;justify-content:flex-start}
 .modal-actions button{flex:0 1 auto;min-width:0;max-width:100%}
 @media(min-width:601px){.modal-actions button{width:auto}}
+
+/* Tablets and small laptops: the sidebar stacks and every row is allowed to wrap,
+   so the document never grows wider than the screen and Safari stops scaling it down. */
+@media(max-width:1024px){
+ .layout{display:block}
+ .sidebar{width:100%!important;min-width:0!important;max-width:none!important;flex:none!important;padding:12px 12px 10px!important;overflow:hidden}
+ .sidebar nav{display:flex!important;flex-wrap:wrap!important;gap:6px!important;max-width:100%!important;min-width:0!important;overflow:visible!important}
+ .sidebar nav>.nav-item{flex:0 1 auto!important;min-width:0!important;max-width:100%!important;white-space:normal!important;overflow-wrap:anywhere!important}
+ .nav-arrow{display:none!important}
+ .nav-children{display:none!important}
+ .nav-group,.nav-row{display:contents!important}
+ .content,.topbar{max-width:100%;min-width:0}
+ .welcome-row{flex-wrap:wrap;align-items:flex-start;gap:10px}
+ .metrics-grid,.metrics-grid.five-metrics{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ .section-grid{grid-template-columns:minmax(0,1fr)!important}
+ .content .table-wrap{max-width:100%;overflow-x:auto}
+ .content .panel,.content .metric{min-width:0}
+}
