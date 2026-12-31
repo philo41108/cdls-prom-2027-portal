@@ -843,7 +843,15 @@ async function createStudentLoginDialog(refresh){
  let host=document.getElementById('credential-modal');
  if(!host){host=document.createElement('div');host.id='credential-modal';document.body.appendChild(host);}
  const who=String(v.name||'').trim();
- host.innerHTML='<div class="modal-backdrop"><div class="modal"><div class="panel-head"><div><span class="eyebrow">ACCOUNT CREATED</span><h3>Temporary login credentials</h3></div></div><div class="notice">Share these with '+esc(who)+' privately. The password is shown once and must be changed at first sign-in.</div><div class="notice">The welcome email carries a single-use link, so the student sets their own password instead of you passing one on.</div><label>Email</label><div class="credential-value">'+esc(data.email)+'</div><label>Temporary password</label><div class="credential-value password-value">'+esc(data.temporary_password)+'</div><div id="sw-result"></div><div class="modal-actions"><button class="small-button" type="button" id="sw-send">Send welcome email</button><button class="small-button" type="button" id="sw-copy">Copy credentials</button><button class="primary" type="button" id="sw-done">Done</button></div></div></div>';
+ // Creating the account sends nothing. The dialog shows the password and the
+ // one-time link; the mail leaves only when the button is pressed.
+ let welcomeLink=null;
+ try{
+  const linkResult=await supabase.functions.invoke('admin-account-link',{body:{user_id:data.user_id}});
+  welcomeLink=linkResult.data?.reset_url||null;
+ }catch{}
+ const welcomeNotice=`Nothing has been sent yet. Share the password or the one-time link below, or press Send welcome email and it will go to ${esc(data.email)} once.`;
+ host.innerHTML='<div class="modal-backdrop"><div class="modal"><div class="panel-head"><div><span class="eyebrow">ACCOUNT CREATED</span><h3>Temporary login credentials</h3></div></div><div class="notice">Share these with '+esc(who)+' privately. The password is shown once and must be changed at first sign-in.</div><div class="notice">'+welcomeNotice+'</div><label>Email</label><div class="credential-value">'+esc(data.email)+'</div><label>Temporary password</label><div class="credential-value password-value">'+esc(data.temporary_password)+'</div>'+ (welcomeLink?'<label>One-time sign-in link</label><div class="credential-value password-value">'+esc(welcomeLink)+'</div>':'') + '<div id="sw-result"></div><div class="modal-actions"><button class="small-button" type="button" id="sw-send">Send welcome email</button><button class="small-button" type="button" id="sw-copy">Copy credentials</button><button class="primary" type="button" id="sw-done">Done</button></div></div></div>';
  const swResult=$('#sw-result');
  $('#sw-send').onclick=async e=>{
   const b=e.currentTarget;const label=b.textContent;b.disabled=true;b.textContent='Sending…';
@@ -1248,15 +1256,21 @@ $('.content').querySelectorAll('[data-reset-committee]').forEach(b=>b.onclick=as
     await accountsPage(mode);
     return;
    }
+   // Creating the account sends nothing. The link is generated so it can be shown
+   // in the dialog; the mail leaves only when the button is pressed.
    let setup=null;
    if(role==='committee_member'&&data.user_id){
     try{
-     const linkResult=await supabase.functions.invoke('admin-account-link',{body:{user_id:data.user_id,send:true}});
-     setup={url:linkResult.data?.reset_url||null,emailed:linkResult.data?.emailed===true,error:linkResult.data?.error||linkResult.error?.message||null};
+     const linkResult=await supabase.functions.invoke('admin-account-link',{body:{user_id:data.user_id}});
+     setup={url:linkResult.data?.reset_url||null,emailed:false,error:linkResult.data?.error||linkResult.error?.message||null};
     }catch(err){setup={url:null,emailed:false,error:String(err&&err.message||err)};}
    }
-   const setupNotice=role==='committee_member'?`<div class="notice">${setup&&setup.emailed?`A setup email went to ${esc(data.email)} with a one-time link to choose their own password.`:setup&&setup.url?`The setup email was not sent${setup.error?': '+esc(setup.error):''}. Share the one-time link below instead.`:`The setup email could not be sent${setup&&setup.error?': '+esc(setup.error):''}.`}</div>${setup&&setup.url?`<label>One-time setup link</label><div class="credential-value password-value">${esc(setup.url)}</div>`:''}<div class="modal-actions"><button class="small-button" type="button" id="resend-setup-mail">Send setup email</button></div><div id="resend-setup-result"></div>`:'';
-   const welcomeBlock=role==='student'?'<div class="notice">The welcome email carries a single-use link, so the student sets their own password instead of you passing one on.</div><div class="modal-actions"><button class="small-button" id="send-welcome-from-create">Send welcome email</button></div><div id="send-welcome-result"></div>':'';
+   const setupNotice=role==='committee_member'?`<div class="notice">Nothing has been sent yet. Share the one-time link below, or press Send setup email and it will go to ${esc(data.email)} once.</div>${setup&&setup.url?`<label>One-time setup link</label><div class="credential-value password-value">${esc(setup.url)}</div>`:setup&&setup.error?`<p class="muted-text">The one-time link could not be created just now: ${esc(setup.error)}</p>`:''}<div class="modal-actions"><button class="small-button" type="button" id="resend-setup-mail">Send setup email</button></div><div id="resend-setup-result"></div>`:'';
+   let studentLink=null;
+   if(role==='student'&&data.user_id){
+    try{const linkResult=await supabase.functions.invoke('admin-account-link',{body:{user_id:data.user_id}});studentLink=linkResult.data?.reset_url||null;}catch{}
+   }
+   const welcomeBlock=role==='student'?`<div class="notice">Nothing has been sent yet. Share the password or the one-time link below, or press Send welcome email and it will go to ${esc(data.email)} once.</div>${studentLink?`<label>One-time sign-in link</label><div class="credential-value password-value">${esc(studentLink)}</div>`:''}<div class="modal-actions"><button class="small-button" id="send-welcome-from-create">Send welcome email</button></div><div id="send-welcome-result"></div>`:'';
    const modal=$('#credential-modal');
    modal.innerHTML='<div class="modal-backdrop"><div class="modal"><div class="panel-head"><div><span class="eyebrow">ACCOUNT CREATED</span><h3>Temporary login credentials</h3></div></div>'+setupNotice+'<div class="notice">Share this password securely with the account holder. It is shown only once. They must change it immediately after signing in.</div><label>Email</label><div class="credential-value">'+esc(data.email)+'</div><label>Temporary password</label><div class="credential-value password-value">'+esc(data.temporary_password)+'</div>'+welcomeBlock+'<div class="modal-actions"><button class="small-button" id="copy-credentials">Copy credentials</button><button class="primary" id="close-credentials">Done</button></div></div></div>';
    $('#send-welcome-from-create')?.addEventListener('click',async e=>{
