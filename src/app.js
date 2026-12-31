@@ -1193,7 +1193,17 @@ async function accountsPage(mode='all'){
    }
    const setupNotice=role==='committee_member'?`<div class="notice">${setup&&setup.emailed?`A setup email went to ${esc(data.email)} with a one-time link to choose their own password.`:setup&&setup.url?`The setup email was not sent${setup.error?': '+esc(setup.error):''}. Share the one-time link below instead.`:`The setup email could not be sent${setup&&setup.error?': '+esc(setup.error):''}.`}</div>${setup&&setup.url?`<label>One-time setup link</label><div class="credential-value password-value">${esc(setup.url)}</div>`:''}`:'';
    const modal=$('#credential-modal');
-   modal.innerHTML='<div class="modal-backdrop"><div class="modal"><div class="panel-head"><div><span class="eyebrow">ACCOUNT CREATED</span><h3>Temporary login credentials</h3></div></div>'+setupNotice+'<div class="notice">Share this password securely with the account holder. It is shown only once. They must change it immediately after signing in.</div><label>Email</label><div class="credential-value">'+esc(data.email)+'</div><label>Temporary password</label><div class="credential-value password-value">'+esc(data.temporary_password)+'</div><div class="modal-actions"><button class="small-button" id="copy-credentials">Copy credentials</button><button class="primary" id="close-credentials">Done</button></div></div></div>';
+   modal.innerHTML='<div class="modal-backdrop"><div class="modal"><div class="panel-head"><div><span class="eyebrow">ACCOUNT CREATED</span><h3>Temporary login credentials</h3></div></div>'+setupNotice+'<div class="notice">Share this password securely with the account holder. It is shown only once. They must change it immediately after signing in.</div><label>Email</label><div class="credential-value">'+esc(data.email)+'</div><label>Temporary password</label><div class="credential-value password-value">'+esc(data.temporary_password)+'</div>${role==='student'?`<div class="notice">The welcome email carries a single-use link, so the student sets their own password instead of you passing one on.</div><div class="modal-actions"><button class="small-button" id="send-welcome-from-create">Send welcome email</button></div><div id="send-welcome-result"></div>`:''}<div class="modal-actions"><button class="small-button" id="copy-credentials">Copy credentials</button><button class="primary" id="close-credentials">Done</button></div></div></div>';
+   $('#send-welcome-from-create')?.addEventListener('click',async e=>{
+    const b=e.currentTarget;const label=b.textContent;b.disabled=true;b.textContent='Sending…';
+    const host=$('#send-welcome-result');
+    try{
+     const res=await supabase.functions.invoke('student-welcome-email',{body:{user_id:data.user_id}});
+     const problem=res.error||res.data?.error;
+     host.innerHTML=problem?`<div class="notice warning">${esc(problem.message||problem)}</div>`:`<div class="notice">Welcome email sent to ${esc(res.data?.sent_to||data.email)}. It is safe to send again; each send issues a fresh link.</div>`;
+    }catch(err){host.innerHTML=`<div class="notice warning">${esc(err?.message||String(err))}</div>`;}
+    b.disabled=false;b.textContent=label;
+   });
    $('#copy-credentials').onclick=async()=>{
     try{await navigator.clipboard.writeText('Email: '+data.email+'\nTemporary password: '+data.temporary_password+(setup&&setup.url?'\nOne-time link: '+setup.url:''));toast('Credentials copied.');}
     catch{toast('Clipboard access was unavailable.','error');}
