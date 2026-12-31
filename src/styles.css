@@ -661,3 +661,8 @@ td,th,td b,td small,td div,td span,p,li,label{overflow-wrap:break-word;word-brea
    collapses to a narrow strip in the middle of the screen. */
 .layout>.content{flex:1 1 auto;min-width:0;width:auto}
 .money-skeleton{width:100%}
+
+/* Row actions sit side by side on one line, never stacked and never wrapped. */
+.row-actions{display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;gap:8px;align-items:center;justify-content:flex-end;white-space:nowrap}
+.row-actions .small-button,.row-actions .danger-button{width:auto!important;flex:0 0 auto!important;white-space:nowrap;min-width:0}
+.content .table-wrap td.row-actions{white-space:nowrap}
