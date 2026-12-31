@@ -1669,6 +1669,24 @@ if(SUPABASE_PUBLISHABLE_KEY==='REPLACE_WITH_SUPABASE_PUBLISHABLE_KEY'){
  new MutationObserver(()=>upgradeDateFields(document)).observe(document.body,{childList:true,subtree:true});
  pendingRecoveryTokenHash=readRecoveryTokenHash();
  supabase=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+ // Edge Functions answer a refusal with a JSON body such as {error, detail}, and the
+ // client only surfaces "Edge Function returned a non-2xx status code". Read the body
+ // once and put the real reason on the error, so every screen shows why it was refused.
+ const invokeRaw=supabase.functions.invoke.bind(supabase.functions);
+ supabase.functions.invoke=async(...invokeArgs)=>{
+  const result=await invokeRaw(...invokeArgs);
+  if(result&&result.error){
+   try{
+    const ctx=result.error.context;
+    const body=ctx&&typeof ctx.clone==='function'?await ctx.clone().json():ctx&&typeof ctx.json==='function'?await ctx.json():null;
+    if(body&&typeof body==='object'){
+     const reason=[body.error||body.message,body.detail].filter(x=>typeof x==='string'&&x.trim()).join(' — ');
+     if(reason)result.error=Object.assign(new Error(reason),{context:ctx,name:result.error.name||'EdgeFunctionError'});
+    }
+   }catch{}
+  }
+  return result;
+ };
  supabase.auth.onAuthStateChange((_event,s)=>{session=s;if(!s){profile=null;student=null;impersonation=null;if(pendingRecoveryTokenHash)return;loginScreen();}});
  loadUser();
 }
