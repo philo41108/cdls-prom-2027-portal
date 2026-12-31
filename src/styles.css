@@ -679,3 +679,7 @@ td,th,td b,td small,td div,td span,p,li,label{overflow-wrap:break-word;word-brea
  .content table th{font-size:12px}
  .content table td{font-size:14px}
 }
+
+/* The content column is a flex child of the shell: it must take the space that is
+   left, not shrink to its contents and centre itself with auto margins. */
+.layout>section.content,.layout>.content{flex:1 1 0%!important;min-width:0!important;width:auto!important;margin-left:0!important;margin-right:0!important;max-width:1500px}
