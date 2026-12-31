@@ -628,3 +628,4 @@ td,th,td b,td small,td div,td span,p,li,label{overflow-wrap:break-word;word-brea
   .content table td:last-child{white-space:normal;flex-wrap:wrap}
   .content table td:last-child .small-button{margin:2px 0;white-space:nowrap}
 }
+.field-hint{margin:7px 0 0;color:#5f6879;font-size:11px;line-height:1.5}
