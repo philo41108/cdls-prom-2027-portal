@@ -1673,9 +1673,9 @@ async function mailPage(){
  const rows=people.map(p=>{
   const sent=p.invite_sent_at?`${stamp(p.invite_sent_at)}${Number(p.invite_send_count)>1?` · ${p.invite_send_count} sends`:''}`:'Not sent';
   const done=isSetUp(p);
-  return `<tr data-setup="${done?'yes':'no'}" data-search="${esc([p.full_name,p.email,p.role].join(' ').toLowerCase())}"><td data-label="Person"><b>${esc(p.full_name||'—')}</b><small>${esc(roleLabel(p.role))}${p.student_number?' · '+esc(p.student_number):''}${p.is_active===false?' · Inactive':''}</small></td><td data-label="Email">${esc(p.email||'—')}</td><td data-label="Invite sent">${esc(sent)}</td><td data-label="Set up"><span class="tag ${done?'success':'pending'}">${done?'Set up':'Not set up'}</span></td><td data-label="Last sign-in">${esc(done?stamp(p.last_sign_in_at):'—')}</td><td data-label="Send"><button class="small-button" data-send-mail="${p.profile_id}" data-role="${esc(p.role)}" data-name="${esc(p.full_name||p.email||'this account')}">${p.invite_sent_at?'Send again':'Send invite'}</button></td></tr>`;
+  return `<tr data-setup="${done?'yes':'no'}" data-search="${esc([p.full_name,p.email,p.role].join(' ').toLowerCase())}"><td data-label="Person"><b>${esc(p.full_name||'—')}</b><small>${esc(roleLabel(p.role))}${p.student_number?' · '+esc(p.student_number):''}${p.is_active===false?' · Inactive':''}</small></td><td data-label="Email">${esc(p.email||'—')}</td><td data-label="Invite sent">${esc(sent)}</td><td data-label="Set up"><span class="tag ${done?'success':'pending'}">${done?'Set up':'Not set up'}</span></td><td data-label="Last sign-in">${esc(done?stamp(p.last_sign_in_at):'—')}</td><td data-label="Reset sent">${esc(p.reset_sent_at?`${stamp(p.reset_sent_at)}${Number(p.reset_send_count)>1?` · ${p.reset_send_count} sends`:''}`:'Not sent')}</td><td data-label="Send"><button class="small-button" data-send-mail="${p.profile_id}" data-role="${esc(p.role)}" data-name="${esc(p.full_name||p.email||'this account')}">${p.invite_sent_at?'Send invite again':'Send invite'}</button> <button class="small-button" data-send-reset="${p.profile_id}" data-role="${esc(p.role)}" data-email="${esc(p.email||'')}" data-name="${esc(p.full_name||p.email||'this account')}">Send reset mail</button></td></tr>`;
  }).join('');
- $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">ACCESS</span><h2>Mail</h2><p>Every account, who has been sent their invite, and who has not set up yet.</p></div><div class="detail-actions"><span class="student-tag">${people.length} accounts</span></div></div><div class="panel"><div class="toolbar student-directory-toolbar"><div class="student-standing-filter" role="group" aria-label="Filter by setup"><button type="button" class="filter-chip active" data-setup-filter="All">All</button><button type="button" class="filter-chip" data-setup-filter="no">Not set up (${notSetUp})</button></div><span class="muted-text" id="mail-count">${people.length} accounts</span></div><div id="mail-notice"></div><div class="table-wrap"><table><thead><tr><th>Person</th><th>Email</th><th>Invite sent</th><th>Set up</th><th>Last sign-in</th><th></th></tr></thead><tbody id="mail-rows">${rows}</tbody></table></div></div>`;
+ $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">ACCESS</span><h2>Mail</h2><p>Every account, who has been sent their invite, and who has not set up yet.</p></div><div class="detail-actions"><span class="student-tag">${people.length} accounts</span></div></div><div class="panel"><div class="toolbar student-directory-toolbar"><div class="student-standing-filter" role="group" aria-label="Filter by setup"><button type="button" class="filter-chip active" data-setup-filter="All">All</button><button type="button" class="filter-chip" data-setup-filter="no">Not set up (${notSetUp})</button></div><span class="muted-text" id="mail-count">${people.length} accounts</span></div><div id="mail-notice"></div><div class="table-wrap"><table><thead><tr><th>Person</th><th>Email</th><th>Invite sent</th><th>Set up</th><th>Last sign-in</th><th>Reset sent</th><th></th></tr></thead><tbody id="mail-rows">${rows}</tbody></table></div></div>`;
  const apply=()=>{const f=document.querySelector('[data-setup-filter].active')?.dataset.setupFilter||'All';let shown=0;document.querySelectorAll('#mail-rows tr').forEach(r=>{const ok=f==='All'||r.dataset.setup==='no';r.hidden=!ok;if(ok)shown++;});$('#mail-count').textContent=`${shown} of ${people.length} accounts`;};
  document.querySelectorAll('[data-setup-filter]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-setup-filter]').forEach(x=>x.classList.toggle('active',x===b));apply();});
  apply();
@@ -1693,6 +1693,23 @@ async function mailPage(){
    else if(res.data?.emailed)message=`Setup email sent to ${res.data?.email||name}.`;
    else message=`The setup email did not send${res.data?.error?': '+res.data.error:''}. Nothing was marked as sent.`;
   }catch(e){message=`Could not send to ${name}: ${e?.message||e}`;}
+  await mailPage();
+  const host=$('#mail-notice');if(host)host.innerHTML=`<div class="notice">${esc(message)}</div>`;
+ });
+ document.querySelectorAll('[data-send-reset]').forEach(b=>b.onclick=async()=>{
+  const id=b.dataset.sendReset,role=b.dataset.role,email=b.dataset.email,name=b.dataset.name;
+  const original=b.textContent;b.disabled=true;b.textContent='Sending…';
+  let message='';
+  try{
+   const res=role==='student'
+    ?await supabase.functions.invoke('student-password-reset',{body:{email}})
+    :await supabase.functions.invoke('admin-account-link',{body:{user_id:id,send:true,reset:true}});
+   const problem=res.error||res.data?.error;
+   if(problem)message=`Could not send a reset mail to ${name}: ${problem.message||problem}`;
+   else if(role==='student')message=`Reset mail sent to ${email}. The screen stays neutral, so the mail is the confirmation.`;
+   else if(res.data?.emailed)message=`Committee reset mail sent to ${res.data?.email||email}.`;
+   else message=`The reset mail did not send${res.data?.error?': '+res.data.error:''}.`;
+  }catch(e){message=`Could not send a reset mail to ${name}: ${e?.message||e}`;}
   await mailPage();
   const host=$('#mail-notice');if(host)host.innerHTML=`<div class="notice">${esc(message)}</div>`;
  });
