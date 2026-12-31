@@ -1306,7 +1306,16 @@ $('.content').querySelectorAll('[data-reset-committee]').forEach(b=>b.onclick=as
 
 }
 
+// A page that reads the ledger takes seconds; show the same frame it will land in
+// so the screen is never empty and the heading does not move when the data arrives.
+function moneyLoadingState(title,blurb){
+ const host=document.querySelector('.content');
+ if(!host)return;
+ host.innerHTML=`<div class="welcome-row"><div><span class="eyebrow">MONEY</span><h2>${esc(title)}</h2><p>${esc(blurb)}</p></div></div><div class="panel money-skeleton" aria-busy="true"><div class="panel-head"><div><h3>Loading</h3><p>Reading the ledger. This takes a few seconds.</p></div></div><div role="status" aria-live="polite" class="money-skeleton-rows"><span></span><span></span><span></span><span></span><span></span><span></span></div></div>`;
+}
+
 async function financePage(){
+ moneyLoadingState('Rounds and payments','Set the deposit rounds, record payments, and handle late fees.');
  const keys=['view_students','view_financial_records','record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','edit_payment_schedule','delete_deposit_rounds'];
  const allowed={};for(const k of keys){const {data}=await supabase.rpc('has_permission',{required_permission:k});allowed[k]=profile.role==='super_admin'||data===true;}
  let directory=[];if(allowed.view_students){const {data,error}=await supabase.rpc('admin_student_directory');if(error)throw error;directory=data||[];}
@@ -1619,6 +1628,7 @@ function statementCashDelta(entry){
  return 0;
 }
 async function statementPage(){
+ moneyLoadingState('Statement','Every entry for every student, in date order.');
  if(!(profile.role==='super_admin'||permissionCache.view_financial_records===true)){
   throw new Error('You do not have permission to view the committee Statement.');
  }

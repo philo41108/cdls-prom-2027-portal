@@ -637,3 +637,10 @@ td,th,td b,td small,td div,td span,p,li,label{overflow-wrap:break-word;word-brea
 }
 .row-actions{display:flex;flex-direction:column;gap:6px;align-items:stretch;white-space:normal}
 .row-actions .small-button,.row-actions .danger-button{width:100%;white-space:normal;text-align:center}
+.money-skeleton-rows{display:grid;gap:10px;padding:6px 0 4px}
+.money-skeleton-rows span{display:block;height:34px;border-radius:8px;background:linear-gradient(90deg,#f1f3f8,#e7eaf2,#f1f3f8);background-size:200% 100%;animation:moneySkeleton 1.2s ease-in-out infinite}
+.money-skeleton-rows span:nth-child(2){width:96%}
+.money-skeleton-rows span:nth-child(4){width:92%}
+.money-skeleton-rows span:nth-child(6){width:88%}
+@keyframes moneySkeleton{0%{background-position:200% 0}100%{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.money-skeleton-rows span{animation:none}}
