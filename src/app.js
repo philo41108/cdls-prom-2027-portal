@@ -962,7 +962,6 @@ async function studentDetail(id,rows){
   if(st.is_active===false||st.account_active===false){toast('This account is deactivated, so no reset mail can be sent. Reactivate it first, then send the reset mail.','error');return;}
   const setupState=await supabase.rpc('admin_mail_dashboard');
   const setupRow=(setupState.data||[]).find(x=>x.profile_id===st.profile_id);
-  if(setupRow&&!setupRow.last_sign_in_at){toast('This account has never been set up, so a reset mail cannot help them. Send the invite instead.','error');return;}
   const ok=await showPortalDialog({title:'Send the reset mail?',description:`This emails ${target} a single-use link to choose a new password. It does not change anything until they open it, and sending it again just issues a fresh link.`,fields:[],submitLabel:'Send reset mail'});
   if(ok===null)return;
   const btn=$('#send-reset-email');if(btn){btn.disabled=true;btn.textContent='Sending…';}
@@ -1771,15 +1770,13 @@ async function mailPage(){
  });
  document.querySelectorAll('[data-send-reset]').forEach(b=>b.onclick=async()=>{
   const id=b.dataset.sendReset,role=b.dataset.role,email=b.dataset.email,name=b.dataset.name;
-  const active=b.dataset.active!=='no',setUp=b.dataset.setup!=='no',beforeReset=b.dataset.resetAt||'';
+  const active=b.dataset.active!=='no',beforeReset=b.dataset.resetAt||'';
   b.disabled=true;b.textContent='Sending…';
   let message='';
   // The reset mail only reaches an active account. Refuse out loud rather than
   // showing a success message for a send that cannot happen.
   if(role==='student'&&!active){
    message=`${name} is deactivated, so no reset mail can be sent. Reactivate the account first, then send the reset mail.`;
-  }else if(role==='student'&&!setUp){
-   message=`${name} has never set up their account, so a reset mail cannot help them. Send the invite instead.`;
   }else try{
    const res=role==='student'
     ?await supabase.functions.invoke('student-password-reset',{body:{email}})
