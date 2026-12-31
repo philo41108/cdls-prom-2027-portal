@@ -231,7 +231,9 @@ Deno.serve(async (req) => {
   const { error: auditError } = await admin.from("audit_logs").insert({
     actor_type: "user",
     actor_user_id: actor.id,
-    action_key: isReset ? "password_reset_email_sent" : "account_setup_link_generated",
+    // Only an actual send counts as an invite on the Mail page. Generating a link
+    // without emailing it is recorded under its own key so the row stays "Not sent".
+    action_key: isReset ? "password_reset_email_sent" : emailed ? "account_setup_link_generated" : "account_setup_link_created",
     entity_type: "profile",
     entity_id: target.id,
     before_data: { must_change_password: target.must_change_password },
