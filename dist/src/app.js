@@ -43,8 +43,8 @@ const paymentProofById=new Map();
 const ROUTE_TABS=new Set(['today','students','money','access','log']);
 const LEGACY_TABS={overview:'today',payments:'today',proofs:'today',finance:'money',statement:'money',accounts:'access',settings:'access',password_resets:'access',audit:'log'};
 const LEGACY_VIEWS={statement:'statement',settings:'permissions',password_resets:'resets',accounts:'accounts',proofs:'proofs'};
-const SUBVIEWS={today:['queue','proofs'],money:['finance','statement'],access:['accounts','permissions','resets']};
-const SUBVIEW_LABELS={queue:'Overview',proofs:'Payment proofs',finance:'Rounds and payments',statement:'Statement',accounts:'Accounts',permissions:'Permissions',resets:'Reset requests'};
+const SUBVIEWS={today:['queue','proofs'],money:['finance','statement'],access:['accounts','permissions','resets','mail']};
+const SUBVIEW_LABELS={queue:'Overview',proofs:'Payment proofs',finance:'Rounds and payments',statement:'Statement',accounts:'Accounts',permissions:'Permissions',resets:'Reset requests',mail:'Mail'};
 const DESTINATION_LABELS={today:'Overview',students:'Students',money:'Money',access:'Access',log:'Log'};
 const FINANCE_PERMISSIONS=['record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','view_financial_records'];
 function canAccessSubview(tab,view){
@@ -53,6 +53,7 @@ function canAccessSubview(tab,view){
  if(tab==='access'){
   if(view==='accounts')return profile.role==='super_admin'||permissionCache.delete_committee_accounts===true||permissionCache.manage_committee_accounts===true;
   if(view==='permissions')return profile.role==='super_admin';
+  if(view==='mail')return profile.role==='super_admin'||permissionCache.manage_committee_accounts===true;
   return profile.role==='super_admin'||permissionCache.manage_password_reset_requests===true;
  }
  return false;
@@ -354,6 +355,7 @@ async function renderRoute(){
     else if(activeTab==='money'){if(subview==='statement')await statementPage();else await financePage();}
     else if(activeTab==='access'){
       if(subview==='permissions')await settingsPage();
+      else if(subview==='mail')await mailPage();
       else if(subview==='resets')await passwordResetRequestsPage();
       else await accountsPage('committee');
     }
@@ -1660,6 +1662,42 @@ async function passwordResetRequestsPage(){
 
 const ACTION_LABELS={student_dossier_viewed:'Opened a student profile',student_impersonation:'Viewed the portal as a student',student_impersonation_ended:'Stopped viewing as a student',payment_recorded:'Recorded a payment',payment_reversed:'Reversed a payment',payment_refunded:'Refunded credit',obligation_removed:'Removed a charge',late_fee_waived:'Waived a late fee',waiver_reinstated:'Reinstated a waived amount',temporary_password_issued:'Issued a temporary password',temporary_password_changed:'Changed their password',account_created:'Created an account',account_deleted:'Deleted an account',student_sessions_revoked:'Signed an account out everywhere',round_created:'Created a deposit round',round_deleted:'Deleted a deposit round',round_audience_changed:'Changed who a round is for',student_deadline_changed:'Changed a deadline',proof_approved:'Approved a payment receipt',proof_rejected:'Rejected a payment receipt'};
 function actionLabel(key){const k=String(key||'');if(ACTION_LABELS[k])return ACTION_LABELS[k];const words=k.replace(/_/g,' ').trim();return words?words.charAt(0).toUpperCase()+words.slice(1):'—';}
+async function mailPage(){
+ const {data,error}=await supabase.rpc('admin_mail_dashboard');
+ if(error)throw error;
+ const people=data||[];
+ const isSetUp=p=>!!p.last_sign_in_at&&p.must_change_password!==true;
+ const notSetUp=people.filter(p=>!isSetUp(p)).length;
+ const roleLabel=r=>r==='super_admin'?'Super Admin':r==='committee_member'?'Committee member':'Student';
+ const stamp=v=>v?dateTime(v):'—';
+ const rows=people.map(p=>{
+  const sent=p.invite_sent_at?`${stamp(p.invite_sent_at)}${Number(p.invite_send_count)>1?` · ${p.invite_send_count} sends`:''}`:'Not sent';
+  const done=isSetUp(p);
+  return `<tr data-setup="${done?'yes':'no'}" data-search="${esc([p.full_name,p.email,p.role].join(' ').toLowerCase())}"><td data-label="Person"><b>${esc(p.full_name||'—')}</b><small>${esc(roleLabel(p.role))}${p.student_number?' · '+esc(p.student_number):''}${p.is_active===false?' · Inactive':''}</small></td><td data-label="Email">${esc(p.email||'—')}</td><td data-label="Invite sent">${esc(sent)}</td><td data-label="Set up"><span class="tag ${done?'success':'pending'}">${done?'Set up':'Not set up'}</span></td><td data-label="Last sign-in">${esc(done?stamp(p.last_sign_in_at):'—')}</td><td data-label="Send"><button class="small-button" data-send-mail="${p.profile_id}" data-role="${esc(p.role)}" data-name="${esc(p.full_name||p.email||'this account')}">${p.invite_sent_at?'Send again':'Send invite'}</button></td></tr>`;
+ }).join('');
+ $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">ACCESS</span><h2>Mail</h2><p>Every account, who has been sent their invite, and who has not set up yet.</p></div><div class="detail-actions"><span class="student-tag">${people.length} accounts</span></div></div><div class="panel"><div class="toolbar student-directory-toolbar"><div class="student-standing-filter" role="group" aria-label="Filter by setup"><button type="button" class="filter-chip active" data-setup-filter="All">All</button><button type="button" class="filter-chip" data-setup-filter="no">Not set up (${notSetUp})</button></div><span class="muted-text" id="mail-count">${people.length} accounts</span></div><div id="mail-notice"></div><div class="table-wrap"><table><thead><tr><th>Person</th><th>Email</th><th>Invite sent</th><th>Set up</th><th>Last sign-in</th><th></th></tr></thead><tbody id="mail-rows">${rows}</tbody></table></div></div>`;
+ const apply=()=>{const f=document.querySelector('[data-setup-filter].active')?.dataset.setupFilter||'All';let shown=0;document.querySelectorAll('#mail-rows tr').forEach(r=>{const ok=f==='All'||r.dataset.setup==='no';r.hidden=!ok;if(ok)shown++;});$('#mail-count').textContent=`${shown} of ${people.length} accounts`;};
+ document.querySelectorAll('[data-setup-filter]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-setup-filter]').forEach(x=>x.classList.toggle('active',x===b));apply();});
+ apply();
+ document.querySelectorAll('[data-send-mail]').forEach(b=>b.onclick=async()=>{
+  const id=b.dataset.sendMail,role=b.dataset.role,name=b.dataset.name;
+  const original=b.textContent;b.disabled=true;b.textContent='Sending…';
+  let message='';
+  try{
+   const res=role==='student'
+    ?await supabase.functions.invoke('student-welcome-email',{body:{user_id:id}})
+    :await supabase.functions.invoke('admin-account-link',{body:{user_id:id,send:true}});
+   const problem=res.error||res.data?.error;
+   if(problem)message=`Could not send to ${name}: ${problem.message||problem}`;
+   else if(role==='student')message=`Welcome email sent to ${res.data?.sent_to||name}.`;
+   else if(res.data?.emailed)message=`Setup email sent to ${res.data?.email||name}.`;
+   else message=`The setup email did not send${res.data?.error?': '+res.data.error:''}. Nothing was marked as sent.`;
+  }catch(e){message=`Could not send to ${name}: ${e?.message||e}`;}
+  await mailPage();
+  const host=$('#mail-notice');if(host)host.innerHTML=`<div class="notice">${esc(message)}</div>`;
+ });
+}
+
 async function auditPage(){const {data,error}=await supabase.from('audit_logs').select('id,action_key,entity_type,entity_id,reason,created_at,actor_user_id,actor_name,impersonated_student_id,before_data,after_data,metadata').order('created_at',{ascending:false}).limit(100);if(error)throw error;const [students,profiles]=await Promise.all([supabase.from('students').select('id,student_number,profile_id'),supabase.from('profiles').select('id,full_name,email')]);if(students.error)throw students.error;if(profiles.error)throw profiles.error;const profileById=Object.fromEntries((profiles.data||[]).map(p=>[p.id,p]));const studentById=Object.fromEntries((students.data||[]).map(st=>[st.id,{...st,...profileById[st.profile_id]}]));const entityLabel=x=>{const id=x.entity_id||'';if(x.entity_type==='student'){const st=studentById[id];return st?`${st.full_name||'Student'}${st.student_number?' · Student '+st.student_number:''}`:`Deleted student${(x.after_data?.full_name||x.before_data?.full_name)?' · '+(x.after_data?.full_name||x.before_data?.full_name):''}`;}if(x.entity_type==='profile'){const p=profileById[id];return p?.full_name||x.after_data?.full_name||x.before_data?.full_name||'Deleted account';}if(x.entity_type==='committee_account'){return x.before_data?.full_name||x.metadata?.full_name||'Deleted committee account';}return id&&/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id)?`${titleCase(x.entity_type)} record`:id||'—';};$('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">SECURITY & ACCOUNTABILITY</span><h2>Activity log</h2><p>What the committee has done recently, newest first.</p></div></div><div class="panel"><div class="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>About</th><th>Why</th><th>Viewed as</th></tr></thead><tbody>${(data||[]).map(x=>`<tr><td>${dateTime(x.created_at)}</td><td>${esc(x.actor_name||'Former account / system')}</td><td><b>${esc(actionLabel(x.action_key))}</b></td><td>${esc(entityLabel(x))}</td><td>${esc(x.reason||'—')}</td><td>${x.impersonated_student_id?'Student session':'—'}${x.action_key==='student_permanently_deleted'&&x.metadata?.external_cleanup?.status==='pending'?`<div><small>External cleanup pending</small><button class="small-button" data-retry-deletion="${x.id}">Retry cleanup</button></div>`:''}</td></tr>`).join('')}</tbody></table></div></div>`;
  $('.content').querySelectorAll('[data-retry-deletion]').forEach(b=>b.addEventListener('click',async()=>{b.disabled=true;const {data,error}=await supabase.functions.invoke('admin-delete-student',{body:{audit_id:Number(b.dataset.retryDeletion)}});if(error||data?.status==='pending'){let msg=data?.error||error?.message||'External cleanup remains pending.';try{const res=error?.context;const body=res&&typeof res.clone==='function'?await res.clone().json():res&&typeof res.json==='function'?await res.json():null;if(body){msg=[body.error||msg,body.detail].filter(Boolean).join(' — ');}}catch{}toast(msg,'error');b.disabled=false;return;}toast('External cleanup completed.');await auditPage();}));}
 
