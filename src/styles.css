@@ -666,3 +666,16 @@ td,th,td b,td small,td div,td span,p,li,label{overflow-wrap:break-word;word-brea
 .row-actions{display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;gap:8px;align-items:center;justify-content:flex-end;white-space:nowrap}
 .row-actions .small-button,.row-actions .danger-button{width:auto!important;flex:0 0 auto!important;white-space:nowrap;min-width:0}
 .content .table-wrap td.row-actions{white-space:nowrap}
+
+/* Page content uses the whole column: no inner max-width centring a narrow box,
+   and the loading frame matches the page it loads. */
+.content>.welcome-row,.content>.panel,.content>.metrics-grid,.content>.section-grid,.content>.table-wrap,.content>.queue-list{width:100%;max-width:none}
+.content .panel,.content .metrics-grid,.content .section-grid,.content .table-wrap{max-width:none}
+.money-skeleton,.money-skeleton-rows{width:100%}
+@media(min-width:1025px){
+ .content .welcome-row h2{font-size:31px}
+ .content .panel-head h3{font-size:17px}
+ .content .metric strong{font-size:26px}
+ .content table th{font-size:12px}
+ .content table td{font-size:14px}
+}
