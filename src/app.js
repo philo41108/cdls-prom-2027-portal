@@ -957,12 +957,22 @@ async function studentDetail(id,rows){
  $('#send-reset-email')?.addEventListener('click',async()=>{
   const target=String(st.email||'').trim();
   if(!target){toast('This student has no email address on file.','error');return;}
+  // A reset mail only reaches an active account, and it is useless before the
+  // account is set up. Say so instead of reporting a send that cannot happen.
+  if(st.is_active===false||st.account_active===false){toast('This account is deactivated, so no reset mail can be sent. Reactivate it first, then send the reset mail.','error');return;}
+  const setupState=await supabase.rpc('admin_mail_dashboard');
+  const setupRow=(setupState.data||[]).find(x=>x.profile_id===st.profile_id);
+  if(setupRow&&!setupRow.last_sign_in_at){toast('This account has never been set up, so a reset mail cannot help them. Send the invite instead.','error');return;}
   const ok=await showPortalDialog({title:'Send the reset mail?',description:`This emails ${target} a single-use link to choose a new password. It does not change anything until they open it, and sending it again just issues a fresh link.`,fields:[],submitLabel:'Send reset mail'});
   if(ok===null)return;
   const btn=$('#send-reset-email');if(btn){btn.disabled=true;btn.textContent='Sending…';}
+  const beforeReset=setupRow?.reset_sent_at||'';
   const {data,error}=await supabase.functions.invoke('student-password-reset',{body:{email:target}});
   if(btn){btn.disabled=false;btn.textContent='Send reset mail';}
   if(error||data?.error){toast(plainMessage(data?.error||error?.message||'The reset mail was not sent.'),'error');return;}
+  const after=await supabase.rpc('admin_mail_dashboard');
+  const afterRow=(after.data||[]).find(x=>x.profile_id===st.profile_id);
+  if(!afterRow?.reset_sent_at||afterRow.reset_sent_at===beforeReset){toast('No reset mail went to '+target+'. Nothing was recorded as sent.','error');return;}
   toast('Reset mail sent to '+target+'.');
  });
  $('#reset-student-password')?.addEventListener('click',async()=>{const ok=await showPortalDialog({title:'Generate a student password reset link',description:`Create a single-use recovery link for ${st.full_name||st.email}. The link expires automatically under the project's Supabase Auth recovery-link expiry setting. The student will choose their own password; no password will be generated or shown.`,fields:[],submitLabel:'Generate reset link',danger:true});if(ok===null)return;const {data,error}=await supabase.functions.invoke('admin-reset-student-password',{body:{user_id:st.profile_id}});if(error||data?.error){let detail=data?.error||error?.message||'Could not generate the reset link.';try{const response=error?.context;if(response&&typeof response.clone==='function'){const body=await response.clone().json();detail=body?.error||body?.message||detail;if(body?.detail)detail+=' ('+body.detail+')';}}catch{}toast(detail,'error');return;}await showPortalMessage({title:'Single-use reset link generated',content:`<p class="muted-text">Share this link privately with ${esc(st.email)}. Supabase Auth expires it automatically. It can be redeemed once; after redemption it cannot be used again. The student must choose their own password.</p><label>Student</label><div class="credential-value">${esc(st.full_name||st.email)}</div><label>Reset link</label><div class="credential-value password-value">${esc(data.reset_url)}</div>`,copyText:data.reset_url,copyLabel:'Copy reset link'});});
@@ -1736,7 +1746,7 @@ async function mailPage(){
  const rows=people.map(p=>{
   const sent=p.invite_sent_at?`${stamp(p.invite_sent_at)}${Number(p.invite_send_count)>1?` · ${p.invite_send_count} sends`:''}`:'Not sent';
   const done=isSetUp(p);
-  return `<tr data-setup="${done?'yes':'no'}" data-search="${esc([p.full_name,p.email,p.role].join(' ').toLowerCase())}"><td data-label="Person"><b>${esc(p.full_name||'—')}</b><small>${esc(roleLabel(p.role))}${p.student_number?' · '+esc(p.student_number):''}${p.is_active===false?' · Inactive':''}</small></td><td data-label="Email">${esc(p.email||'—')}</td><td data-label="Invite sent">${esc(sent)}</td><td data-label="Set up"><span class="tag ${done?'success':'pending'}">${done?'Set up':'Not set up'}</span></td><td data-label="Last sign-in">${esc(done?stamp(p.last_sign_in_at):'—')}</td><td data-label="Reset sent">${esc(p.reset_sent_at?`${stamp(p.reset_sent_at)}${Number(p.reset_send_count)>1?` · ${p.reset_send_count} sends`:''}`:'Not sent')}</td><td data-label="Send" class="row-actions"><button class="small-button" data-send-mail="${p.profile_id}" data-role="${esc(p.role)}" data-name="${esc(p.full_name||p.email||'this account')}">Send invite</button> <button class="small-button" data-send-reset="${p.profile_id}" data-role="${esc(p.role)}" data-email="${esc(p.email||'')}" data-name="${esc(p.full_name||p.email||'this account')}">Send reset mail</button></td></tr>`;
+  return `<tr data-setup="${done?'yes':'no'}" data-search="${esc([p.full_name,p.email,p.role].join(' ').toLowerCase())}"><td data-label="Person"><b>${esc(p.full_name||'—')}</b><small>${esc(roleLabel(p.role))}${p.student_number?' · '+esc(p.student_number):''}${p.is_active===false?' · Inactive':''}</small></td><td data-label="Email">${esc(p.email||'—')}</td><td data-label="Invite sent">${esc(sent)}</td><td data-label="Set up"><span class="tag ${done?'success':'pending'}">${done?'Set up':'Not set up'}</span></td><td data-label="Last sign-in">${esc(done?stamp(p.last_sign_in_at):'—')}</td><td data-label="Reset sent">${esc(p.reset_sent_at?`${stamp(p.reset_sent_at)}${Number(p.reset_send_count)>1?` · ${p.reset_send_count} sends`:''}`:'Not sent')}</td><td data-label="Send" class="row-actions"><button class="small-button" data-send-mail="${p.profile_id}" data-role="${esc(p.role)}" data-name="${esc(p.full_name||p.email||'this account')}">Send invite</button> <button class="small-button" data-send-reset="${p.profile_id}" data-role="${esc(p.role)}" data-email="${esc(p.email||'')}" data-name="${esc(p.full_name||p.email||'this account')}" data-active="${p.is_active===false?'no':'yes'}" data-setup="${done?'yes':'no'}" data-reset-at="${esc(p.reset_sent_at||'')}">Send reset mail</button></td></tr>`;
  }).join('');
  $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">ACCESS</span><h2>Mail</h2><p>Every account, who has been sent their invite, and who has not set up yet.</p></div><div class="detail-actions"><span class="student-tag">${people.length} accounts</span></div></div><div class="panel"><div class="toolbar student-directory-toolbar"><div class="student-standing-filter" role="group" aria-label="Filter by setup"><button type="button" class="filter-chip active" data-setup-filter="All">All</button><button type="button" class="filter-chip" data-setup-filter="no">Not set up (${notSetUp})</button></div><span class="muted-text" id="mail-count">${people.length} accounts</span></div><div id="mail-notice"></div><div class="table-wrap"><table><thead><tr><th>Person</th><th>Email</th><th>Invite sent</th><th>Set up</th><th>Last sign-in</th><th>Reset sent</th><th></th></tr></thead><tbody id="mail-rows">${rows}</tbody></table></div></div>`;
  const apply=()=>{const f=document.querySelector('[data-setup-filter].active')?.dataset.setupFilter||'All';let shown=0;document.querySelectorAll('#mail-rows tr').forEach(r=>{const ok=f==='All'||r.dataset.setup==='no';r.hidden=!ok;if(ok)shown++;});$('#mail-count').textContent=`${shown} of ${people.length} accounts`;};
@@ -1761,17 +1771,30 @@ async function mailPage(){
  });
  document.querySelectorAll('[data-send-reset]').forEach(b=>b.onclick=async()=>{
   const id=b.dataset.sendReset,role=b.dataset.role,email=b.dataset.email,name=b.dataset.name;
-  const original=b.textContent;b.disabled=true;b.textContent='Sending…';
+  const active=b.dataset.active!=='no',setUp=b.dataset.setup!=='no',beforeReset=b.dataset.resetAt||'';
+  b.disabled=true;b.textContent='Sending…';
   let message='';
-  try{
+  // The reset mail only reaches an active account. Refuse out loud rather than
+  // showing a success message for a send that cannot happen.
+  if(role==='student'&&!active){
+   message=`${name} is deactivated, so no reset mail can be sent. Reactivate the account first, then send the reset mail.`;
+  }else if(role==='student'&&!setUp){
+   message=`${name} has never set up their account, so a reset mail cannot help them. Send the invite instead.`;
+  }else try{
    const res=role==='student'
     ?await supabase.functions.invoke('student-password-reset',{body:{email}})
     :await supabase.functions.invoke('admin-account-link',{body:{user_id:id,send:true,reset:true}});
    const problem=res.error||res.data?.error;
    if(problem)message=`Could not send a reset mail to ${name}: ${problem.message||problem}`;
-   else if(role==='student')message=`Reset mail sent to ${email}. The screen stays neutral, so the mail is the confirmation.`;
-   else if(res.data?.emailed)message=`Committee reset mail sent to ${res.data?.email||email}.`;
-   else message=`The reset mail did not send${res.data?.error?': '+res.data.error:''}.`;
+   else if(role!=='student')message=res.data?.emailed?`Committee reset mail sent to ${res.data?.email||email}.`:`The reset mail did not send${res.data?.error?': '+res.data.error:''}.`;
+   else{
+    // The student function answers the same way whether or not it sent, so the
+    // dashboard is the only honest witness: the row stamps only when a mail went.
+    const {data:fresh}=await supabase.rpc('admin_mail_dashboard');
+    const row=(fresh||[]).find(x=>x.profile_id===id);
+    const stamped=!!row?.reset_sent_at&&row.reset_sent_at!==beforeReset;
+    message=stamped?`Reset mail sent to ${email}.`:`No reset mail went to ${email}. Nothing was recorded as sent.`;
+   }
   }catch(e){message=`Could not send a reset mail to ${name}: ${e?.message||e}`;}
   await mailPage();
   const host=$('#mail-notice');if(host)host.innerHTML=`<div class="notice">${esc(message)}</div>`;
