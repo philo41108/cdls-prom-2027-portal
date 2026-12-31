@@ -635,3 +635,5 @@ td,th,td b,td small,td div,td span,p,li,label{overflow-wrap:break-word;word-brea
  .content .table-wrap table tbody td[data-label="Send"] .small-button,.content .table-wrap table tbody td[data-label="Actions"] .small-button,.content .table-wrap table tbody td[data-label="Send"] .danger-button,.content .table-wrap table tbody td[data-label="Actions"] .danger-button{display:block;width:100%;margin:0 0 8px;text-align:center}
  .content .table-wrap table tbody td[data-label="Send"] .small-button:last-child,.content .table-wrap table tbody td[data-label="Actions"] .small-button:last-child{margin-bottom:0}
 }
+.row-actions{display:flex;flex-direction:column;gap:6px;align-items:stretch;white-space:normal}
+.row-actions .small-button,.row-actions .danger-button{width:100%;white-space:normal;text-align:center}
