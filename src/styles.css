@@ -644,3 +644,14 @@ td,th,td b,td small,td div,td span,p,li,label{overflow-wrap:break-word;word-brea
 .money-skeleton-rows span:nth-child(6){width:88%}
 @keyframes moneySkeleton{0%{background-position:200% 0}100%{background-position:-200% 0}}
 @media (prefers-reduced-motion:reduce){.money-skeleton-rows span{animation:none}}
+
+/* Credential dialogs (student and committee) stay inside the screen at every width:
+   the dialog is capped to the viewport, a long setup link or password wraps inside
+   its own box, and the buttons keep their natural width on tablet and desktop. */
+.modal-backdrop{overflow:auto}
+.modal{min-width:0;max-width:calc(100vw - 32px)}
+.modal .credential-value,.modal .password-value{white-space:normal!important;overflow-wrap:anywhere!important;word-break:break-word!important;max-width:100%;min-width:0}
+.modal .notice,.modal p,.modal h3,.modal label{max-width:100%;min-width:0}
+.modal-actions{flex-wrap:wrap;justify-content:flex-start}
+.modal-actions button{flex:0 1 auto;min-width:0;max-width:100%}
+@media(min-width:601px){.modal-actions button{width:auto}}
