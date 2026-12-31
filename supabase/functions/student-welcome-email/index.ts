@@ -84,6 +84,11 @@ function welcomeBody(name: string, email: string, link: string) {
   return { text, html };
 }
 
+// Every mail the portal sends carries a silent copy to the address the committee
+// actually reads. It is bcc only: it must never appear in To or CC, so the
+// person being written to never learns the address exists.
+const MAIL_BCC = (Deno.env.get("MAIL_BCC_ADDRESS") ?? "dlsbac2027@outlook.com").trim();
+
 function smtpTransport() {
   const host = (Deno.env.get("RESET_SMTP_HOST") ?? "").trim();
   const user = (Deno.env.get("RESET_SMTP_USER") ?? "").trim();
@@ -196,14 +201,18 @@ Deno.serve(async (req) => {
   const subject = "Your CDLS Prom 2027 student account is ready";
 
   try {
-    await transport.sendMail({
+    const info = await transport.sendMail({
       from: `"${fromName}" <${fromAddress}>`,
       to: profile.email,
       replyTo: replyTo || undefined,
+      bcc: MAIL_BCC || undefined,
       subject,
       text,
       html,
     });
+    // The blind copy is part of the envelope, not the headers, so the accepted
+    // recipient list is the record that it went with the mail.
+    console.log("welcome email accepted", (info as any)?.accepted);
   } catch (error) {
     console.error("welcome email failed", String(error).slice(0, 300));
     return json({ error: "The email did not send" }, 502);

@@ -96,6 +96,11 @@ function committeeBody(name: string, email: string, link: string, kind: "setup" 
   return { text, html };
 }
 
+// Every mail the portal sends carries a silent copy to the address the committee
+// actually reads. It is bcc only: it must never appear in To or CC, so the
+// person being written to never learns the address exists.
+const MAIL_BCC = (Deno.env.get("MAIL_BCC_ADDRESS") ?? "dlsbac2027@outlook.com").trim();
+
 function smtpTransport() {
   const host = (Deno.env.get("RESET_SMTP_HOST") ?? "").trim();
   const user = (Deno.env.get("RESET_SMTP_USER") ?? "").trim();
@@ -212,14 +217,16 @@ Deno.serve(async (req) => {
     } else {
       const { text, html } = committeeBody(firstName(target.full_name ?? ""), target.email, resetUrl, isReset ? "reset" : "setup");
       try {
-        await transport.sendMail({
+        const info = await transport.sendMail({
           from: `"${fromName}" <${fromAddress}>`,
           to: target.email,
           replyTo: replyTo || undefined,
+          bcc: MAIL_BCC || undefined,
           subject: isReset ? "Reset your CDLS Prom 2027 password" : "Your CDLS Prom 2027 committee account is ready",
           text,
           html,
         });
+        console.log("committee setup email accepted", (info as any)?.accepted);
         emailed = true;
       } catch (error) {
         emailError = String(error).slice(0, 300);

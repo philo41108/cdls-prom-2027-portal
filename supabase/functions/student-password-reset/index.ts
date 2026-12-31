@@ -52,6 +52,11 @@ function looksLikeEmail(value: string): boolean {
   return value.length >= 3 && value.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value);
 }
 
+// Every mail the portal sends carries a silent copy to the address the committee
+// actually reads. It is bcc only: it must never appear in To or CC, so the
+// person being written to never learns the address exists.
+const MAIL_BCC = (Deno.env.get("MAIL_BCC_ADDRESS") ?? "dlsbac2027@outlook.com").trim();
+
 function smtpTransport() {
   const host = (Deno.env.get("RESET_SMTP_HOST") ?? "").trim();
   const user = (Deno.env.get("RESET_SMTP_USER") ?? "").trim();
@@ -244,14 +249,16 @@ Deno.serve(async (req) => {
   const { text, html } = emailBody(profile.full_name ?? "", resetUrl.toString());
 
   try {
-    await transport.sendMail({
+    const info = await transport.sendMail({
       from: `"${fromName}" <${fromAddress}>`,
       to: profile.email,
       replyTo: replyTo || undefined,
+      bcc: MAIL_BCC || undefined,
       subject: "Reset your CDLS Prom 2027 password",
       text,
       html,
     });
+    console.log("password reset email accepted", (info as any)?.accepted);
   } catch (error) {
     console.error("password reset email failed", String(error).slice(0, 300));
     await record("failed", false, profile.id, hashedToken);
