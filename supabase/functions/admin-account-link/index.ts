@@ -60,7 +60,7 @@ function committeeBody(name: string, email: string, link: string) {
     "",
     `Your committee account for the CDLS Prom 2027 payment portal is ready. You sign in with this address: ${email}.`,
     "",
-    "The portal is where the committee records payments, reviews payment proofs, manages deposit rounds and keeps the student accounts up to date.",
+    "This is a committee account, so it sees every student's record rather than one student's own page. The portal is where the committee records payments, reviews payment proofs, manages deposit rounds and keeps the student accounts up to date.",
     "",
     "To start, set your password here:",
     link,
@@ -81,7 +81,7 @@ function committeeBody(name: string, email: string, link: string) {
     <div style="background:#fff;border:1px solid #e8ebf1;border-top:0;border-radius:0 0 14px 14px;padding:24px">
       <p style="margin:0 0 14px;font-size:14px;line-height:1.6">${greeting}</p>
       <p style="margin:0 0 14px;font-size:14px;line-height:1.6">Your committee account for the CDLS Prom 2027 payment portal is ready. You sign in with this address: <strong>${email}</strong>.</p>
-      <p style="margin:0 0 18px;font-size:14px;line-height:1.6">The portal is where the committee records payments, reviews payment proofs, manages deposit rounds and keeps the student accounts up to date.</p>
+      <p style="margin:0 0 18px;font-size:14px;line-height:1.6">This is a committee account, so it sees every student's record rather than one student's own page. The portal is where the committee records payments, reviews payment proofs, manages deposit rounds and keeps the student accounts up to date.</p>
       <p style="margin:0 0 18px"><a href="${link}" style="display:inline-block;background:#315be8;color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:13px 20px;border-radius:9px">Set your password</a></p>
       <p style="margin:0 0 10px;font-size:12px;color:#5b657a;line-height:1.6">The link works once and expires on its own, so set your password when you get this. After that you sign in at ${portalAddress} with the address above.</p>
       <p style="margin:0 0 10px;font-size:12px;color:#5b657a;line-height:1.6">If you were not expecting this email, you can ignore it. Nothing happens until you set a password. If you think it reached you by mistake, tell the portal administrator.</p>

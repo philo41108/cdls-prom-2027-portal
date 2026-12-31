@@ -50,7 +50,7 @@ function welcomeBody(name: string, email: string, link: string) {
   const text = [
     greeting,
     "",
-    `Your account for the CDLS Prom 2027 payment portal is ready. You sign in with this address: ${email}.`,
+    `Your student account for the CDLS Prom 2027 payment portal is ready. You sign in with this address: ${email}.`,
     "",
     "The portal is where you see what you owe for prom, when each payment is due, what you have already paid, and where you send your payment proof.",
     "",
@@ -68,11 +68,11 @@ function welcomeBody(name: string, email: string, link: string) {
   <div style="max-width:520px;margin:0 auto;padding:28px">
     <div style="background:#101827;border-radius:14px;padding:22px 24px;color:#fff">
       <div style="font-size:13px;letter-spacing:.16em;color:#9aabe0">CDLS PROM 2027</div>
-      <div style="font-size:22px;font-weight:800;margin-top:8px">Your account is ready</div>
+      <div style="font-size:22px;font-weight:800;margin-top:8px">Your student account is ready</div>
     </div>
     <div style="background:#fff;border:1px solid #e8ebf1;border-top:0;border-radius:0 0 14px 14px;padding:24px">
       <p style="margin:0 0 14px;font-size:14px;line-height:1.6">${greeting}</p>
-      <p style="margin:0 0 14px;font-size:14px;line-height:1.6">Your account for the CDLS Prom 2027 payment portal is ready. You sign in with this address: <strong>${email}</strong>.</p>
+      <p style="margin:0 0 14px;font-size:14px;line-height:1.6">Your student account for the CDLS Prom 2027 payment portal is ready. You sign in with this address: <strong>${email}</strong>.</p>
       <p style="margin:0 0 18px;font-size:14px;line-height:1.6">The portal is where you see what you owe for prom, when each payment is due, what you have already paid, and where you send your payment proof.</p>
       <p style="margin:0 0 18px"><a href="${link}" style="display:inline-block;background:#315be8;color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:13px 20px;border-radius:9px">Set your password</a></p>
       <p style="margin:0 0 10px;font-size:12px;color:#5b657a;line-height:1.6">The link works once and expires on its own, so set your password when you get this. After that you sign in at ${portalAddress} with the address above.</p>
@@ -193,7 +193,7 @@ Deno.serve(async (req) => {
   const linkUrl = new URL(PORTAL_ORIGIN);
   linkUrl.hash = "reset-password?" + new URLSearchParams({ token_hash: hashedToken }).toString();
   const { text, html } = welcomeBody(firstName(profile.full_name ?? ""), profile.email, linkUrl.toString());
-  const subject = "Your CDLS Prom 2027 account is ready";
+  const subject = "Your CDLS Prom 2027 student account is ready";
 
   try {
     await transport.sendMail({
