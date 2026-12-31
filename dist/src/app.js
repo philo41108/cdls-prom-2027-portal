@@ -280,8 +280,8 @@ function recoveryLinkScreen(message=''){
   await loadUser();
  };
 }
-function passwordChangeScreen(message=''){
- app.innerHTML=`<div class="login-wrap"><div class="login-card"><div class="brand login-brand"><div class="brand-mark">P</div><div><b>CDLS PROM</b><small>CLASS OF 2027</small></div></div><div class="login-copy"><span class="eyebrow">ACCOUNT SECURITY</span><h1>Set your<br><em>new password.</em></h1><p>For account security, choose a new password before entering the portal.</p></div><form id="password-form"><label>New password</label><input id="new-password" type="password" minlength="10" autocomplete="new-password" placeholder="At least 10 characters" required><label>Confirm new password</label><input id="confirm-password" type="password" minlength="10" autocomplete="new-password" placeholder="Enter it again" required><div class="form-error">${esc(message)}</div><button class="primary wide" type="submit">Update password ${uiIcon('arrow-right')}</button></form><div class="login-foot">Your new password will replace your previous sign-in password. <button type="button" class="text-button" id="password-signout">Sign out</button></div></div><div class="login-aside"><div class="aside-copy"><span>CDLS PROM 2027</span><h2>Secure<br>your account.</h2><p>One quick step before you continue.</p></div><div class="aside-bottom">COLLEGE DE LA SALLE · 2027</div></div></div>`;
+function passwordChangeScreen(message='',mode=''){
+ app.innerHTML=`<div class="login-wrap"><div class="login-card"><div class="brand login-brand"><div class="brand-mark">P</div><div><b>CDLS PROM</b><small>CLASS OF 2027</small></div></div><div class="login-copy"><span class="eyebrow">ACCOUNT SECURITY</span><h1>Set your<br><em>new password.</em></h1><p>${esc(mode==='reset'?'Your reset link is verified. Choose a new password to finish; it becomes your sign-in password.':'For account security, choose a new password before entering the portal.')}</p></div><form id="password-form"><label>New password</label><input id="new-password" type="password" minlength="10" autocomplete="new-password" placeholder="At least 10 characters" required><label>Confirm new password</label><input id="confirm-password" type="password" minlength="10" autocomplete="new-password" placeholder="Enter it again" required><div class="form-error">${esc(message)}</div><button class="primary wide" type="submit">Update password ${uiIcon('arrow-right')}</button></form><div class="login-foot">Your new password will replace your previous sign-in password. <button type="button" class="text-button" id="password-signout">Sign out</button></div></div><div class="login-aside"><div class="aside-copy"><span>CDLS PROM 2027</span><h2>Secure<br>your account.</h2><p>One quick step before you continue.</p></div><div class="aside-bottom">COLLEGE DE LA SALLE · 2027</div></div></div>`;
  $('#password-form').onsubmit=async e=>{e.preventDefault();const next=$('#new-password').value;const confirm=$('#confirm-password').value;if(next.length<10){passwordChangeScreen('Use at least 10 characters.');return;}if(next!==confirm){passwordChangeScreen('The passwords do not match.');return;}const b=e.submitter;b.disabled=true;b.textContent='Updating…';const {error}=await supabase.auth.updateUser({password:next});if(error){passwordChangeScreen(error.message);return;}
  if(lastResetTokenHash){const {error:markError}=await supabase.rpc('mark_password_reset_redeemed',{p_token_hash:lastResetTokenHash});if(markError)console.error('could not record the redeemed reset link',markError.message);lastResetTokenHash=null;}
  const {error:completeError}=await supabase.rpc('complete_password_change');if(completeError){passwordChangeScreen(completeError.message);return;}toast('Password updated.');await loadUser();};
@@ -300,7 +300,7 @@ async function loadUser(){
   const {data:p,error}=await supabase.from('profiles').select('*').eq('id',session.user.id).maybeSingle();
   if(error||!p||!p.is_active){await supabase.auth.signOut();loginScreen(error?.message||'This account has been deactivated. Contact the Super Admin.');return;}
   profile=p;
-  if(recoveryNeedsNewPassword){recoveryNeedsNewPassword=false;passwordChangeScreen();return;}
+  if(recoveryNeedsNewPassword){recoveryNeedsNewPassword=false;passwordChangeScreen('','reset');return;}
   if(profile.must_change_password){passwordChangeScreen();return;}
   if(profile.role==='student'){
     student=null;studentMaintenanceEnabled=false;
@@ -1575,7 +1575,28 @@ async function settingsPage(){
     else{toast(`Student portal maintenance ${data.enabled?'enabled':'disabled'}.`);await settingsPage();}
     toggle.disabled=false;
   };
-  $('.content').querySelectorAll('[data-perm]').forEach(input=>input.onchange=async()=>{input.disabled=true;const {error}=await supabase.rpc('set_committee_role_permission',{p_permission_key:input.dataset.perm,p_enabled:input.checked});if(error){input.checked=!input.checked;toast(error.message,'error');}else toast(`${titleCase(input.dataset.perm)} ${input.checked?'enabled':'disabled'} for committee.`);input.disabled=false;});
+  $('.content').querySelectorAll('[data-perm]').forEach(input=>input.onchange=async()=>{
+  const next=input.checked,previous=!next,label=titleCase(input.dataset.perm);
+  const answer=await showPortalDialog({
+   title:`${next?'Allow':'Remove'} ${label} for the committee`,
+   description:'This applies to every committee account that has no individual override of its own. The reason is written to the audit log.',
+   fields:[{name:'reason',label:'Reason for this change'}],
+   submitLabel:next?'Allow capability':'Remove capability',
+   danger:!next
+  });
+  const reason=String(answer&&answer.reason||'').trim();
+  if(!reason){input.checked=previous;if(answer)toast('A reason is required. Nothing changed.','error');return;}
+  input.disabled=true;
+  const {error}=await supabase.rpc('set_committee_role_permission',{p_permission_key:input.dataset.perm,p_enabled:next,p_reason:reason});
+  if(error){input.checked=previous;toast(error.message,'error');}
+  else{
+   const row=input.closest('.permission-capability-row');
+   const tag=row&&row.querySelector('.permission-default-cell .tag');
+   if(tag){tag.textContent=next?'Allowed':'Not allowed';tag.className='tag '+(next?'success':'muted');}
+   toast(`${label} ${next?'enabled':'disabled'} for committee.`);
+  }
+  input.disabled=false;
+ });
  $('#override-form')?.addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;const args={p_user_id:$('#override-user').value,p_permission_key:$('#override-permission').value,p_enabled:$('#override-enabled').value==='true',p_reason:$('#override-reason').value.trim()};const {error}=await supabase.rpc('set_committee_user_permission',args);if(error){toast(error.message,'error');b.disabled=false;return;}toast('Individual permission override saved.');await settingsPage();});
  $('.content').querySelectorAll('[data-clear-override]').forEach(b=>b.onclick=async()=>{const [userId,permissionKey]=b.dataset.clearOverride.split('|');const v=await showPortalDialog({title:'Clear permission override',description:`Clear the individual override for ${titleCase(permissionKey)}.`,fields:[{name:'reason',label:'Reason for clearing this override'}],submitLabel:'Clear override',danger:true});if(!v)return;const {error}=await supabase.rpc('clear_committee_user_permission_override',{p_user_id:userId,p_permission_key:permissionKey,p_reason:v.reason.trim()});if(error){toast(error.message,'error');return;}toast('Individual override cleared.');await settingsPage();});
 }
