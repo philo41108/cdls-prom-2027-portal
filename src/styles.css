@@ -683,3 +683,8 @@ td,th,td b,td small,td div,td span,p,li,label{overflow-wrap:break-word;word-brea
 /* The content column is a flex child of the shell: it must take the space that is
    left, not shrink to its contents and centre itself with auto margins. */
 .layout>section.content,.layout>.content{flex:1 1 0%!important;min-width:0!important;width:auto!important;margin-left:0!important;margin-right:0!important;max-width:1500px}
+
+/* Shell: the main column takes the space beside the sidebar and the page fills it,
+   instead of shrinking to its contents and centring with auto margins. */
+.layout>main{flex:1 1 0%!important;min-width:0!important;display:flex;flex-direction:column}
+.layout>main>.content{flex:1 1 auto!important;width:100%!important;min-width:0!important;margin-left:0!important;margin-right:0!important;max-width:1500px}
