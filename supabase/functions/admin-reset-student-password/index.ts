@@ -1,14 +1,33 @@
 import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 
-const PORTAL_ORIGIN = "https://cdls-prom-2027-portal.pages.dev";
+// The portal's own address. Set the PORTAL_ORIGIN secret to the site's current
+// address (a custom domain, for example) and this function follows it without a
+// code change; the live Pages host is the fallback.
+const PORTAL_ORIGIN =
+  (Deno.env.get("PORTAL_ORIGIN") ?? "").trim().replace(/\/$/, "") ||
+  "https://cdls-prom-2027-portal.pages.dev";
 const ALLOWED_ORIGINS = new Set([
   PORTAL_ORIGIN,
+  // A site answers with and without www, and a password reset that fails on one
+  // of them is not worth the risk, so the www form of the configured address is
+  // allowed too.
+  PORTAL_ORIGIN.replace(/^(https:\/\/)(?!www\.)/, "$1www."),
   "https://cdls-prom-2027-portal-live.vercel.app",
 ]);
+// Previews of this portal run on a deployment-specific hostname under the same
+// two providers: <hash>.cdls-prom-2027-portal.pages.dev on Cloudflare Pages, and
+// cdls-prom-2027-portal-<hash>-<scope>.vercel.app on Vercel. Both patterns are
+// anchored to this project's own name, so no other site can match them.
+const ALLOWED_ORIGIN_PATTERNS = [
+  /^https:\/\/([a-z0-9-]+\.)?cdls-prom-2027-portal\.pages\.dev$/,
+  /^https:\/\/cdls-prom-2027-portal(-[a-z0-9-]+)*\.vercel\.app$/,
+];
+const isAllowedOrigin = (origin: string) =>
+  ALLOWED_ORIGINS.has(origin) || ALLOWED_ORIGIN_PATTERNS.some((pattern) => pattern.test(origin));
 function corsHeadersFor(req: Request) {
   const origin = req.headers.get("Origin") ?? "";
   return {
-    "Access-Control-Allow-Origin": ALLOWED_ORIGINS.has(origin) ? origin : PORTAL_ORIGIN,
+    "Access-Control-Allow-Origin": isAllowedOrigin(origin) ? origin : PORTAL_ORIGIN,
     "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     Vary: "Origin",

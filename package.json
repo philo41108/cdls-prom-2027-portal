@@ -9,5 +9,8 @@
     "test:dom-smoke": "node scripts/test-dom-smoke.js",
     "test:extra-charge-edit": "node scripts/test-extra-charge-edit.js",
     "test:account-create-ui": "node scripts/test-account-create-ui.js"
+  },
+  "dependencies": {
+    "jszip": "^3.10.1"
   }
 }

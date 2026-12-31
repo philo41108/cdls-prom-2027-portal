@@ -4038,3 +4038,2382 @@ insert into public.settings (description, setting_key, setting_value) values (nu
 insert into public.settings (description, setting_key, setting_value) values ('Whether automated late-fee assessment is enabled', 'late_fee_enabled', true) on conflict do nothing;
 insert into public.settings (description, setting_key, setting_value) values ('Default package fee in piastres', 'package_fee_minor', 850000) on conflict do nothing;
 insert into public.settings (description, setting_key, setting_value) values ('Temporarily hide student portal pages; does not restrict direct API access.', 'student_portal_maintenance', false) on conflict do nothing;
+
+-- ===========================================================================
+-- APPENDIX: every migration applied after this dump
+-- ===========================================================================
+--
+-- The dump above was captured after 20261230150500 was applied and before
+-- 20261230151000, so on its own it describes a database that is a few hours
+-- older than production. Everything from 20261230151000 onward is replayed
+-- below, in the order it ran, so that applying this one file to an empty
+-- project reproduces the schema that is actually running.
+--
+-- These are the same files that live in supabase/migrations/. They are copied
+-- here, not referenced, because a fresh project applies this file only.
+--
+-- Do not run this appendix against production: each block carries the guard it
+-- shipped with, and those guards refuse to run twice.
+
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230151000_scope_student_money_reads_and_throttle_password_resets.sql
+-- ---------------------------------------------------------------------------
+-- 20261230151000_scope_student_money_reads_and_throttle_password_resets.sql
+--
+-- Defect: three functions ran for any logged-in user with no check.
+--   * public.obligation_outstanding_minor(uuid) is SECURITY DEFINER and granted
+--     to authenticated, so any signed-in student could pass another student's
+--     obligation id and read that student's outstanding balance.
+--   * public.student_available_credit() had no check on who is asking.
+--   * public.submit_student_password_reset_request(...) (and its by-email twin)
+--     are granted to anon and could be fired at any identifier without limit,
+--     filling student_password_reset_requests with unbounded rows.
+--
+-- What this migration does:
+--   1. obligation_outstanding_minor keeps its exact arithmetic but refuses
+--      unless the caller is the student that obligation belongs to, a committee
+--      member or super admin, or a trusted server context with no end-user
+--      identity (service_role). An unknown or foreign obligation id raises the
+--      same Permission denied for a student, so it is not an existence oracle.
+--   2. student_available_credit() reads through current_student_id() instead of
+--      an implicit profile join. An active student gets their own credit; a
+--      staff account or a server context gets 0 as before; a signed-in account
+--      that is neither (deactivated, wrong role) is refused instead of silently
+--      getting 0.
+--   3. Both password reset request RPCs get a per-identifier cooldown, a burst
+--      cap and a pending-backlog cap, and supporting indexes.
+--
+-- Existing data: no row is rewritten. The only behavioural changes are refusals
+-- (a student calling another student's obligation id, a non-student calling the
+-- credit RPC, a repeated reset request inside the cooldown).
+
+-- ---------------------------------------------------------------------------
+-- 1. obligation_outstanding_minor: same arithmetic, scoped
+-- ---------------------------------------------------------------------------
+
+create or replace function public.can_compute_obligation_outstanding(p_obligation_id uuid)
+returns boolean
+language sql
+stable security definer
+set search_path=''
+as $function$
+  select
+    (select auth.uid()) is null
+    or public.current_app_role() in ('committee_member'::public.app_role,'super_admin'::public.app_role)
+    or exists(
+      select 1 from public.obligations o
+      where o.id=p_obligation_id
+        and o.student_id=public.current_student_id()
+    )
+$function$;
+
+revoke all on function public.can_compute_obligation_outstanding(uuid) from public, anon, authenticated;
+
+create or replace function public.obligation_outstanding_minor(p_obligation_id uuid)
+returns bigint
+language plpgsql
+stable security definer
+set search_path=''
+as $function$
+declare
+  v_outstanding bigint;
+begin
+  if not public.can_compute_obligation_outstanding(p_obligation_id) then
+    raise exception 'Permission denied' using errcode='42501';
+  end if;
+
+  select greatest(
+    o.amount_minor
+    - coalesce((
+        select sum(greatest(
+          0,
+          w.amount_minor - coalesce((
+            select sum(r.amount_minor)
+            from public.obligation_waiver_reinstatements r
+            where r.waiver_id=w.id
+          ),0)
+        ))
+        from public.obligation_waivers w
+        where w.obligation_id=o.id
+      ),0)
+    - coalesce((
+        select sum(a.amount_minor)
+        from public.payment_allocations a
+        where a.obligation_id=o.id
+      ),0),
+    0
+  )::bigint
+  into v_outstanding
+  from public.obligations o
+  where o.id=p_obligation_id;
+
+  return v_outstanding;
+end
+$function$;
+
+revoke all on function public.obligation_outstanding_minor(uuid) from public, anon;
+grant execute on function public.obligation_outstanding_minor(uuid) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 2. student_available_credit: read the caller's own student row only
+-- ---------------------------------------------------------------------------
+
+create or replace function public.student_available_credit()
+returns bigint
+language plpgsql
+stable security definer
+set search_path=''
+as $function$
+declare
+  v_student_id uuid:=public.current_student_id();
+  v_credit bigint;
+begin
+  if v_student_id is null then
+    -- Staff and server contexts have no student row of their own: they get 0,
+    -- exactly as this function returned before. A signed-in account that is
+    -- neither is refused rather than told 0.
+    if (select auth.uid()) is null
+       or public.has_permission('view_financial_records') then
+      return 0;
+    end if;
+    raise exception 'Only a student account can read its own available credit' using errcode='42501';
+  end if;
+
+  select coalesce(sum(public.payment_unallocated_minor(pay.id)),0)::bigint
+    into v_credit
+  from public.payments pay
+  where pay.student_id=v_student_id
+    and pay.status='confirmed';
+
+  return v_credit;
+end
+$function$;
+
+revoke all on function public.student_available_credit() from public, anon;
+grant execute on function public.student_available_credit() to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 3. Password reset requests: cooldown, burst cap, backlog cap
+-- ---------------------------------------------------------------------------
+
+create index if not exists student_password_reset_requests_number_recent_idx
+  on public.student_password_reset_requests (lower(btrim(student_number)), requested_at desc);
+create index if not exists student_password_reset_requests_email_recent_idx
+  on public.student_password_reset_requests (lower(btrim(typed_email)), requested_at desc);
+
+create or replace function public.assert_password_reset_rate_limit(p_identifier text, p_kind text)
+returns void
+language plpgsql
+security definer
+set search_path=''
+as $function$
+declare
+  v_recent integer;
+  v_pending integer;
+begin
+  -- Per-identifier cooldown: one request per identifier per 10 minutes, whether
+  -- the previous one is still pending, was approved or was rejected.
+  if p_kind='email' then
+    select count(*)::integer into v_recent
+    from public.student_password_reset_requests r
+    where lower(btrim(r.typed_email))=p_identifier
+      and r.requested_at>clock_timestamp()-interval '10 minutes';
+  else
+    select count(*)::integer into v_recent
+    from public.student_password_reset_requests r
+    where lower(btrim(r.student_number))=p_identifier
+      and r.requested_at>clock_timestamp()-interval '10 minutes';
+  end if;
+
+  if v_recent>0 then
+    raise exception 'A reset request for this account was sent less than 10 minutes ago. Please wait before sending another.' using errcode='22023';
+  end if;
+
+  -- Burst cap: the request form is anonymous, so this is a global ceiling on how
+  -- fast the table can grow from anyone at all.
+  select count(*)::integer into v_recent
+  from public.student_password_reset_requests r
+  where r.requested_at>clock_timestamp()-interval '1 minute';
+  if v_recent>=20 then
+    raise exception 'Too many password reset requests are being sent right now. Please try again in a few minutes.' using errcode='22023';
+  end if;
+
+  -- Backlog cap: stop the pending queue growing without bound when the
+  -- committee does not clear it.
+  select count(*)::integer into v_pending
+  from public.student_password_reset_requests r
+  where r.status='pending';
+  if v_pending>=100 then
+    raise exception 'Too many password reset requests are waiting for the committee. Please ask the committee to clear them.' using errcode='22023';
+  end if;
+end
+$function$;
+
+revoke all on function public.assert_password_reset_rate_limit(text,text) from public, anon, authenticated;
+
+create or replace function public.submit_student_password_reset_request(p_student_number text, p_typed_name text, p_pressed_at timestamp with time zone DEFAULT NULL::timestamp with time zone)
+returns jsonb
+language plpgsql
+security definer
+set search_path=''
+as $function$
+declare
+  v_request_id uuid;
+begin
+  if p_student_number is null
+     or length(btrim(p_student_number)) not between 1 and 64
+     or p_typed_name is null
+     or length(btrim(p_typed_name)) not between 1 and 160 then
+    raise exception 'Enter your student number and name';
+  end if;
+
+  perform public.assert_password_reset_rate_limit(lower(btrim(p_student_number)),'student_number');
+
+  insert into public.student_password_reset_requests(student_number,typed_name,requested_at)
+  values(p_student_number,p_typed_name,clock_timestamp())
+  on conflict (lower(btrim(student_number))) where status='pending'
+  do nothing
+  returning id into v_request_id;
+
+  if v_request_id is null then
+    return jsonb_build_object('success',true,'already_pending',true);
+  end if;
+
+  return jsonb_build_object(
+    'success',true,
+    'already_pending',false
+  );
+end
+$function$;
+
+create or replace function public.submit_student_password_reset_request_by_email(p_email text, p_typed_name text, p_pressed_at timestamp with time zone DEFAULT NULL::timestamp with time zone)
+returns jsonb
+language plpgsql
+security definer
+set search_path=''
+as $function$
+declare
+  v_request_id uuid;
+  v_email text := btrim(coalesce(p_email,''));
+begin
+  if length(v_email) not between 3 and 254
+     or position('@' in v_email) < 2
+     or position(' ' in v_email) > 0
+     or p_typed_name is null
+     or length(btrim(p_typed_name)) not between 1 and 160 then
+    raise exception 'Enter the email address on your account and your name';
+  end if;
+
+  perform public.assert_password_reset_rate_limit(lower(v_email),'email');
+
+  insert into public.student_password_reset_requests(typed_email,typed_name,requested_at)
+  values(v_email,p_typed_name,clock_timestamp())
+  on conflict (lower(btrim(typed_email))) where status='pending'
+  do nothing
+  returning id into v_request_id;
+
+  if v_request_id is null then
+    return jsonb_build_object('success',true,'already_pending',true);
+  end if;
+
+  return jsonb_build_object('success',true,'already_pending',false);
+end
+$function$;
+
+revoke all on function public.submit_student_password_reset_request(text,text,timestamp with time zone) from public;
+grant execute on function public.submit_student_password_reset_request(text,text,timestamp with time zone) to anon, authenticated;
+revoke all on function public.submit_student_password_reset_request_by_email(text,text,timestamp with time zone) from public;
+grant execute on function public.submit_student_password_reset_request_by_email(text,text,timestamp with time zone) to anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230151500_money_advisory_lock_before_row_locks.sql
+-- ---------------------------------------------------------------------------
+-- 20261230151500_money_advisory_lock_before_row_locks.sql
+--
+-- Defect: two admins acting at the same time could deadlock. The payment path
+-- locked the student row first and only took the per-student money advisory
+-- lock later (inside reconcile / allocate), while obligation removal took the
+-- advisory lock first and the student row second. Opposite orders on the same
+-- two resources is a deadlock.
+--
+-- This migration fixes the order rather than adding retries: one canonical
+-- order, taken by every money writer it owns.
+--
+--   1. public.lock_student_money(student_id) - the per-student advisory lock
+--      hashtextextended(student_id::text, 20261229), the same key the live code
+--      already uses everywhere.
+--   2. Only then any row lock: student row, payment row, proof row, obligation
+--      row, allocation row.
+--
+-- Functions changed to take the advisory lock before their first row lock:
+--   record_confirmed_payment, approve_payment_proof, reverse_confirmed_payment,
+--   record_payment_refund, waive_obligation_amount,
+--   allocate_payment_oldest_first_internal,
+--   admin_update_student_obligation_due_date.
+-- admin_begin_student_deletion already took it first in the earlier deletion
+-- migration; allocate_student_credit_oldest_first_internal,
+-- admin_remove_student_obligation, get_student_money_ledger,
+-- create_deposit_round, admin_update_deposit_round_audience and
+-- admin_delete_deposit_round already lock the advisory key first.
+--
+-- approve_payment_proof, reverse_confirmed_payment, waive_obligation_amount and
+-- allocate_payment_oldest_first_internal learn the student id with a plain read
+-- before locking anything, then take the advisory lock, then re-read the row
+-- FOR UPDATE, so the locked read and every check after it are unchanged.
+--
+-- Every function body below is the live production definition (captured
+-- 2026-12-30) with the lock statement added and nothing else.
+--
+-- Existing data: no row is rewritten and no result changes. The only difference
+-- is the order in which two concurrent transactions queue.
+
+-- Guard: every body below was copied from the live production definition
+-- captured 2026-12-30 14:41 EET. If any of those functions has been rewritten
+-- since (another lane is editing this database), stop instead of silently
+-- reverting the newer body.
+do $guard$
+declare
+  v_checks text[][]:=array[
+    ['public.record_confirmed_payment(uuid,bigint,payment_method,date,text,text)','perform 1 from public.students where id=p_student_id for update;'],
+    ['public.allocate_payment_oldest_first_internal(uuid)','where id=p_payment_id and status=''confirmed'''],
+    ['public.approve_payment_proof(uuid,payment_method,date,text,text,bigint)','select * into v_proof from public.payment_proofs where id=p_proof_id for update;'],
+    ['public.reverse_confirmed_payment(uuid,text)','if exists(select 1 from public.payments where reverses_payment_id=p_payment_id) then'],
+    ['public.record_payment_refund(uuid,bigint,text)','v_credit:=public.student_credit_minor(p_student_id);'],
+    ['public.waive_obligation_amount(uuid,bigint,text)','if not found or v_ob.obligation_type<>''late_fee'' then'],
+    ['public.admin_update_student_obligation_due_date(uuid,uuid,date,text)','select due_at into v_old from public.obligations']
+  ];
+  i integer;
+begin
+  for i in 1..array_length(v_checks,1) loop
+    if position(v_checks[i][2] in pg_get_functiondef(v_checks[i][1]::regprocedure))=0 then
+      raise exception 'Migration written against a live body that has changed since: %', v_checks[i][1];
+    end if;
+  end loop;
+end $guard$;
+
+create or replace function public.lock_student_money(p_student_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path=''
+as $function$
+begin
+  if p_student_id is null then
+    return;
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_student_id::text,20261229));
+end
+$function$;
+
+revoke all on function public.lock_student_money(uuid) from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- record_confirmed_payment
+-- ---------------------------------------------------------------------------
+create or replace function public.record_confirmed_payment(p_student_id uuid, p_amount_minor bigint, p_payment_method payment_method, p_payment_date date DEFAULT CURRENT_DATE, p_payment_reference text DEFAULT NULL::text, p_notes text DEFAULT NULL::text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare v_actor uuid:=public.require_permission('record_payments'); v_payment uuid;
+begin
+ if p_amount_minor is null or p_amount_minor<=0 or p_student_id is null then raise exception 'Student and positive payment amount required'; end if;
+ perform public.lock_student_money(p_student_id);
+ perform 1 from public.students where id=p_student_id for update;
+ if not found then raise exception 'Student not found'; end if;
+ insert into public.payments(student_id,status,amount_minor,payment_method,payment_reference,payment_date,notes,recorded_by)
+ values(p_student_id,'confirmed',p_amount_minor,p_payment_method,p_payment_reference,coalesce(p_payment_date,current_date),p_notes,v_actor)
+ returning id into v_payment;
+ perform public.allocate_payment_oldest_first_internal(v_payment);
+ perform public.write_audit('confirmed_payment_recorded','payment',v_payment::text,null,null,
+  jsonb_build_object('student_id',p_student_id,'amount_minor',p_amount_minor,'payment_method',p_payment_method,'payment_date',coalesce(p_payment_date,current_date)));
+ perform private.reconcile_student_late_fees(p_student_id);
+ return v_payment;
+end
+$function$;
+
+-- ---------------------------------------------------------------------------
+-- allocate_payment_oldest_first_internal
+-- ---------------------------------------------------------------------------
+create or replace function public.allocate_payment_oldest_first_internal(p_payment_id uuid)
+ RETURNS bigint
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_student_id uuid;
+  v_remaining bigint;
+  v_oid uuid;
+  v_alloc bigint;
+  v_total bigint:=0;
+begin
+  select student_id into v_student_id
+  from public.payments
+  where id=p_payment_id;
+  if v_student_id is null then raise exception 'Confirmed payment not found'; end if;
+
+  perform public.lock_student_money(v_student_id);
+
+  select student_id into v_student_id
+  from public.payments
+  where id=p_payment_id and status='confirmed'
+  for update;
+  if v_student_id is null then raise exception 'Confirmed payment not found'; end if;
+
+  v_remaining:=public.payment_unallocated_minor(p_payment_id);
+  for v_oid in
+    select o.id
+    from public.obligations o
+    where o.student_id=v_student_id
+      and public.obligation_outstanding_minor(o.id)>0
+    order by o.due_at,o.created_at,o.id
+    for update
+  loop
+    exit when v_remaining<=0;
+    v_alloc:=least(v_remaining,public.obligation_outstanding_minor(v_oid));
+    if v_alloc>0 then
+      insert into public.payment_allocations(payment_id,obligation_id,amount_minor)
+      values(p_payment_id,v_oid,v_alloc);
+      v_remaining:=v_remaining-v_alloc;
+      v_total:=v_total+v_alloc;
+    end if;
+  end loop;
+  return v_total;
+end
+$function$;
+
+-- ---------------------------------------------------------------------------
+-- approve_payment_proof
+-- ---------------------------------------------------------------------------
+create or replace function public.approve_payment_proof(p_proof_id uuid, p_payment_method payment_method, p_payment_date date DEFAULT CURRENT_DATE, p_payment_reference text DEFAULT NULL::text, p_reviewer_note text DEFAULT NULL::text, p_approved_amount_minor bigint DEFAULT NULL::bigint)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_actor uuid:=public.require_permission('approve_proofs');
+  v_proof public.payment_proofs%rowtype;
+  v_payment uuid;
+  v_amount bigint;
+  v_student_id uuid;
+begin
+  select student_id into v_student_id from public.payment_proofs where id=p_proof_id;
+  if v_student_id is null then raise exception 'Payment proof not found'; end if;
+
+  perform public.lock_student_money(v_student_id);
+
+  select * into v_proof from public.payment_proofs where id=p_proof_id for update;
+  if not found then raise exception 'Payment proof not found'; end if;
+  if v_proof.status<>'pending' then raise exception 'Only pending proofs can be approved'; end if;
+  v_amount:=coalesce(p_approved_amount_minor,v_proof.claimed_amount_minor);
+  if v_amount is null or v_amount<=0 then raise exception 'Approved amount must be positive'; end if;
+  perform 1 from public.students where id=v_proof.student_id for update;
+  insert into public.payments(student_id,status,amount_minor,payment_method,payment_reference,payment_date,notes,recorded_by)
+  values(v_proof.student_id,'confirmed',v_amount,p_payment_method,p_payment_reference,
+   coalesce(p_payment_date,current_date),
+   concat('Approved proof ',v_proof.id,case when p_reviewer_note is null then '' else ': '||p_reviewer_note end),v_actor)
+  returning id into v_payment;
+  perform public.allocate_payment_oldest_first_internal(v_payment);
+  update public.payment_proofs set status='approved',reviewer_note=p_reviewer_note,reviewed_by=v_actor,
+    reviewed_at=now(),resulting_payment_id=v_payment,approved_amount_minor=v_amount where id=p_proof_id;
+  perform public.write_audit('payment_proof_approved','payment_proof',p_proof_id::text,null,
+    jsonb_build_object('status','pending','claimed_amount_minor',v_proof.claimed_amount_minor),
+    jsonb_build_object('status','approved','payment_id',v_payment,'claimed_amount_minor',v_proof.claimed_amount_minor,'approved_amount_minor',v_amount));
+  perform private.reconcile_student_late_fees(v_proof.student_id);
+  return v_payment;
+end $function$;
+
+-- ---------------------------------------------------------------------------
+-- reverse_confirmed_payment
+-- ---------------------------------------------------------------------------
+create or replace function public.reverse_confirmed_payment(p_payment_id uuid, p_reason text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_actor uuid:=public.require_permission('reverse_payments');
+  v_payment public.payments%rowtype;
+  v_reversal uuid;
+  v_alloc record;
+  v_student_id uuid;
+begin
+  if p_reason is null or length(trim(p_reason))=0 then
+    raise exception 'Reversal reason required';
+  end if;
+
+  select student_id into v_student_id from public.payments where id=p_payment_id;
+  if v_student_id is null then
+    raise exception 'Confirmed payment not found';
+  end if;
+
+  perform public.lock_student_money(v_student_id);
+
+  select * into v_payment
+  from public.payments
+  where id=p_payment_id
+  for update;
+
+  if not found or v_payment.status<>'confirmed' then
+    raise exception 'Confirmed payment not found';
+  end if;
+  if exists(select 1 from public.payments where reverses_payment_id=p_payment_id) then
+    raise exception 'Payment already reversed';
+  end if;
+
+  perform 1 from public.students where id=v_payment.student_id for update;
+
+  insert into public.payments(
+    student_id,status,amount_minor,payment_method,payment_reference,
+    payment_date,notes,reverses_payment_id,recorded_by
+  )
+  values(
+    v_payment.student_id,'reversal',-v_payment.amount_minor,v_payment.payment_method,
+    v_payment.payment_reference,current_date,'Reversal: '||trim(p_reason),v_payment.id,v_actor
+  )
+  returning id into v_reversal;
+
+  for v_alloc in
+    select a.id,a.obligation_id,
+      a.amount_minor+coalesce((
+        select sum(ra.amount_minor)
+        from public.payment_allocations ra
+        where ra.reverses_allocation_id=a.id
+      ),0) as net_amount
+    from public.payment_allocations a
+    where a.payment_id=p_payment_id
+    order by a.created_at,a.id
+    for update
+  loop
+    if v_alloc.net_amount>0 then
+      insert into public.payment_allocations(payment_id,obligation_id,amount_minor,reverses_allocation_id)
+      values(v_reversal,v_alloc.obligation_id,-v_alloc.net_amount,v_alloc.id);
+    end if;
+  end loop;
+
+  perform public.write_audit(
+    'payment_reversed','payment',p_payment_id::text,trim(p_reason),
+    jsonb_build_object('amount_minor',v_payment.amount_minor),
+    jsonb_build_object('reversal_payment_id',v_reversal,'reversed_amount_minor',v_payment.amount_minor)
+  );
+  perform public.allocate_student_credit_oldest_first_internal(v_payment.student_id);
+  perform private.reconcile_student_late_fees(v_payment.student_id);
+  perform public.allocate_student_credit_oldest_first_internal(v_payment.student_id);
+  return v_reversal;
+end
+$function$;
+
+-- ---------------------------------------------------------------------------
+-- record_payment_refund
+-- ---------------------------------------------------------------------------
+create or replace function public.record_payment_refund(p_student_id uuid, p_amount_minor bigint, p_reason text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_actor uuid:=public.require_permission('refund_student_credit');
+  v_credit bigint;
+  v_after bigint;
+  v_remaining bigint;
+  v_take bigint;
+  v_name text;
+  v_ids uuid[]:='{}'::uuid[];
+  v_id uuid;
+  v_pay record;
+begin
+  if p_amount_minor is null or p_amount_minor<=0 then
+    raise exception 'Enter a refund amount greater than zero.';
+  end if;
+  if p_reason is null or length(trim(p_reason))=0 then
+    raise exception 'A refund reason is required.';
+  end if;
+
+  perform public.lock_student_money(p_student_id);
+
+  perform 1 from public.students where id=p_student_id for update;
+  if not found then raise exception 'Student not found.'; end if;
+
+  select p.full_name into v_name from public.profiles p where p.id=v_actor;
+
+  v_credit:=public.student_credit_minor(p_student_id);
+
+  if p_amount_minor>v_credit then
+    raise exception 'Refund of EGP % is more than the EGP % this student has in available credit. Money already committed to an obligation cannot be refunded, and a refund cannot take a student below zero credit.',
+      to_char(p_amount_minor::numeric/100,'FM999999990D00'),
+      to_char(v_credit::numeric/100,'FM999999990D00');
+  end if;
+
+  v_remaining:=p_amount_minor;
+  for v_pay in
+    select pay.id, public.payment_unallocated_minor(pay.id) as available
+    from public.payments pay
+    where pay.student_id=p_student_id and pay.status='confirmed'
+    order by pay.payment_date, pay.created_at, pay.id
+    for update
+  loop
+    exit when v_remaining<=0;
+    if v_pay.available<=0 then continue; end if;
+    v_take:=least(v_remaining,v_pay.available);
+    insert into public.payment_refunds(payment_id,student_id,amount_minor,reason,recorded_by,recorded_by_name)
+    values(v_pay.id,p_student_id,v_take,trim(p_reason),v_actor,coalesce(v_name,'System'))
+    returning id into v_id;
+    v_ids:=v_ids||v_id;
+    v_remaining:=v_remaining-v_take;
+  end loop;
+
+  if v_remaining>0 then
+    raise exception 'The refund could not be applied to this student''s available credit. No refund was recorded.';
+  end if;
+
+  v_after:=public.student_credit_minor(p_student_id);
+
+  perform public.write_audit(
+    'student_refund_recorded','student',p_student_id::text,trim(p_reason),
+    jsonb_build_object('available_credit_minor',v_credit),
+    jsonb_build_object('amount_minor',p_amount_minor,'available_credit_after_minor',v_after,'refund_ids',to_jsonb(v_ids))
+  );
+
+  return jsonb_build_object(
+    'student_id',p_student_id,
+    'amount_minor',p_amount_minor,
+    'available_credit_before_minor',v_credit,
+    'available_credit_after_minor',v_after,
+    'refund_ids',to_jsonb(v_ids)
+  );
+end $function$;
+
+-- ---------------------------------------------------------------------------
+-- waive_obligation_amount
+-- ---------------------------------------------------------------------------
+create or replace function public.waive_obligation_amount(p_obligation_id uuid, p_amount_minor bigint, p_reason text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+ v_actor uuid:=public.require_permission('waive_late_fees');
+ v_ob public.obligations%rowtype; v_outstanding bigint; v_allocated bigint;
+ v_release bigint; v_take bigint; v_waiver uuid; v_alloc record;
+ v_student_id uuid;
+begin
+ if p_amount_minor is null or p_amount_minor<=0 or p_reason is null or length(trim(p_reason))=0 then raise exception 'Positive waiver and reason required'; end if;
+ select student_id into v_student_id from public.obligations where id=p_obligation_id;
+ if v_student_id is null then raise exception 'Only late-fee obligations can be waived'; end if;
+ perform public.lock_student_money(v_student_id);
+ select * into v_ob from public.obligations where id=p_obligation_id for update;
+ if not found or v_ob.obligation_type<>'late_fee' then raise exception 'Only late-fee obligations can be waived'; end if;
+ v_outstanding:=public.obligation_outstanding_minor(p_obligation_id);
+ select coalesce(sum(a.amount_minor),0)::bigint into v_allocated from public.payment_allocations a join public.payments p on p.id=a.payment_id where a.obligation_id=p_obligation_id and p.status::text in ('confirmed','reversal');
+ if p_amount_minor>v_outstanding+v_allocated then raise exception 'Waiver exceeds the remaining late-fee amount'; end if;
+ v_release:=least(p_amount_minor,v_allocated);
+ for v_alloc in
+  select a.id,a.amount_minor from public.payment_allocations a join public.payments p on p.id=a.payment_id
+  where a.obligation_id=p_obligation_id and p.status='confirmed'
+  order by p.payment_date desc,p.created_at desc,a.id desc for update of a
+ loop
+  exit when v_release<=0;
+  v_take:=least(v_release,v_alloc.amount_minor);
+  if v_take=v_alloc.amount_minor then delete from public.payment_allocations where id=v_alloc.id;
+  else update public.payment_allocations set amount_minor=amount_minor-v_take where id=v_alloc.id; end if;
+  v_release:=v_release-v_take;
+ end loop;
+ if v_release>0 then raise exception 'Could not safely release the allocated portion of this late fee'; end if;
+ insert into public.obligation_waivers(obligation_id,amount_minor,reason,created_by) values(p_obligation_id,p_amount_minor,trim(p_reason),v_actor) returning id into v_waiver;
+ perform public.write_audit('late_fee_waived','obligation_waiver',v_waiver::text,trim(p_reason),
+  jsonb_build_object('obligation_id',p_obligation_id,'outstanding_before_minor',v_outstanding,'allocated_released_minor',least(p_amount_minor,v_allocated)),
+  jsonb_build_object('amount_minor',p_amount_minor,'outstanding_after_minor',public.obligation_outstanding_minor(p_obligation_id),'credit_restored_minor',least(p_amount_minor,v_allocated)));
+ if least(p_amount_minor,v_allocated)>0 then
+  perform public.allocate_student_credit_oldest_first_internal(v_ob.student_id);
+ end if;
+ return v_waiver;
+end $function$;
+
+-- ---------------------------------------------------------------------------
+-- admin_update_student_obligation_due_date
+-- ---------------------------------------------------------------------------
+create or replace function public.admin_update_student_obligation_due_date(p_student_id uuid, p_obligation_id uuid, p_due_at date, p_reason text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare v_actor uuid:=public.require_permission('edit_payment_schedule'); v_old date;
+begin if p_due_at is null or coalesce(trim(p_reason),'')='' then raise exception 'New due date and reason are required'; end if;
+perform public.lock_student_money(p_student_id);
+select due_at into v_old from public.obligations where id=p_obligation_id and student_id=p_student_id and obligation_type='instalment' for update;
+if not found then raise exception 'Student instalment not found'; end if;
+update public.obligations set due_at=p_due_at where id=p_obligation_id;
+perform public.write_audit('student_obligation_deadline_changed','obligation',p_obligation_id::text,trim(p_reason),jsonb_build_object('due_at',v_old),jsonb_build_object('due_at',p_due_at),null,jsonb_build_object('student_id',p_student_id));
+perform private.reconcile_student_late_fees(p_student_id); perform public.allocate_student_credit_oldest_first_internal(p_student_id); end
+$function$;
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230152000_money_constraints.sql
+-- ---------------------------------------------------------------------------
+-- 20261230152000_money_constraints.sql
+--
+-- Defect: the database accepted money rows that cannot be true.
+--   * an allocation whose payment belongs to one student and whose obligation
+--     belongs to another;
+--   * an allocation larger than the obligation it is allocated to;
+--   * allocations plus refunds that together exceed the payment they come from;
+--   * a payment proof approved at zero or a negative amount;
+--   * refunds totalling more than the payment being refunded;
+--   * an approved amount recorded on a proof that is still pending or rejected.
+--
+-- Single-row rules go in as CHECK constraints. Rules that span rows go in as
+-- BEFORE INSERT OR UPDATE trigger constraints, because Postgres cannot express a
+-- cross-row sum as a CHECK; each one raises SQLSTATE 23514 like a check would.
+--
+-- Existing data: nothing is rewritten. The two CHECK constraints are validated
+-- against the rows already present (payment_proofs is empty today). The trigger
+-- constraints apply to new writes, and a final block checks the rows already
+-- present so the migration fails loudly instead of leaving an inconsistency
+-- behind. Every normal path - record payment, approve proof, reverse, refund,
+-- waive, remove obligation, delete round - stays inside these limits by
+-- construction and is re-proved in the test.
+
+-- ---------------------------------------------------------------------------
+-- 1. payment_proofs: the approved amount
+-- ---------------------------------------------------------------------------
+alter table public.payment_proofs drop constraint if exists proof_approved_amount_positive;
+alter table public.payment_proofs
+  add constraint proof_approved_amount_positive
+  check (approved_amount_minor is null or approved_amount_minor > 0);
+
+alter table public.payment_proofs drop constraint if exists proof_approved_amount_only_when_approved;
+alter table public.payment_proofs
+  add constraint proof_approved_amount_only_when_approved
+  check (status = 'approved'::public.proof_status or approved_amount_minor is null);
+
+-- ---------------------------------------------------------------------------
+-- 2. payment_allocations: same student, within the obligation, within the payment
+-- ---------------------------------------------------------------------------
+create or replace function public.enforce_allocation_invariants()
+returns trigger
+language plpgsql
+security definer
+set search_path=''
+as $function$
+declare
+  v_payment_student uuid;
+  v_payment_amount bigint;
+  v_obligation_student uuid;
+  v_obligation_amount bigint;
+  v_alloc_for_obligation bigint;
+  v_alloc_for_payment bigint;
+  v_refunds_for_payment bigint;
+  v_exclude uuid;
+begin
+  v_exclude:=case when tg_op='UPDATE' then old.id else null end;
+
+  select p.student_id,p.amount_minor into v_payment_student,v_payment_amount
+  from public.payments p where p.id=new.payment_id;
+  if v_payment_student is null then
+    raise exception 'Allocation refers to a payment that does not exist' using errcode='23503';
+  end if;
+
+  select o.student_id,o.amount_minor into v_obligation_student,v_obligation_amount
+  from public.obligations o where o.id=new.obligation_id;
+  if v_obligation_student is null then
+    raise exception 'Allocation refers to an obligation that does not exist' using errcode='23503';
+  end if;
+
+  if v_payment_student<>v_obligation_student then
+    raise exception 'Allocation rejected: the payment belongs to student % but the obligation belongs to student %',
+      v_payment_student,v_obligation_student using errcode='23514';
+  end if;
+
+  select coalesce(sum(a.amount_minor),0)::bigint into v_alloc_for_obligation
+  from public.payment_allocations a
+  where a.obligation_id=new.obligation_id and a.id is distinct from v_exclude;
+  if v_alloc_for_obligation+new.amount_minor>v_obligation_amount then
+    raise exception 'Allocation rejected: allocations on this obligation would total EGP %, more than the EGP % the obligation asks for',
+      to_char((v_alloc_for_obligation+new.amount_minor)::numeric/100,'FM999999990D00'),
+      to_char(v_obligation_amount::numeric/100,'FM999999990D00') using errcode='23514';
+  end if;
+
+  select coalesce(sum(a.amount_minor),0)::bigint into v_alloc_for_payment
+  from public.payment_allocations a
+  where a.payment_id=new.payment_id and a.id is distinct from v_exclude;
+  select coalesce(sum(r.amount_minor),0)::bigint into v_refunds_for_payment
+  from public.payment_refunds r
+  where r.payment_id=new.payment_id;
+  if v_alloc_for_payment+new.amount_minor+v_refunds_for_payment>v_payment_amount then
+    raise exception 'Allocation rejected: allocations plus refunds on this payment would total EGP %, more than the EGP % paid',
+      to_char((v_alloc_for_payment+new.amount_minor+v_refunds_for_payment)::numeric/100,'FM999999990D00'),
+      to_char(v_payment_amount::numeric/100,'FM999999990D00') using errcode='23514';
+  end if;
+
+  return new;
+end
+$function$;
+
+drop trigger if exists payment_allocations_enforce_invariants on public.payment_allocations;
+create trigger payment_allocations_enforce_invariants
+  before insert or update on public.payment_allocations
+  for each row execute function public.enforce_allocation_invariants();
+
+-- ---------------------------------------------------------------------------
+-- 3. payment_refunds: same student, within the payment
+-- ---------------------------------------------------------------------------
+create or replace function public.enforce_refund_invariants()
+returns trigger
+language plpgsql
+security definer
+set search_path=''
+as $function$
+declare
+  v_payment_student uuid;
+  v_payment_amount bigint;
+  v_refunds bigint;
+  v_allocations bigint;
+  v_exclude uuid;
+begin
+  v_exclude:=case when tg_op='UPDATE' then old.id else null end;
+
+  select p.student_id,p.amount_minor into v_payment_student,v_payment_amount
+  from public.payments p where p.id=new.payment_id;
+  if v_payment_student is null then
+    raise exception 'Refund refers to a payment that does not exist' using errcode='23503';
+  end if;
+
+  if v_payment_student<>new.student_id then
+    raise exception 'Refund rejected: the payment belongs to student % but the refund is recorded against student %',
+      v_payment_student,new.student_id using errcode='23514';
+  end if;
+
+  select coalesce(sum(r.amount_minor),0)::bigint into v_refunds
+  from public.payment_refunds r
+  where r.payment_id=new.payment_id and r.id is distinct from v_exclude;
+  select coalesce(sum(a.amount_minor),0)::bigint into v_allocations
+  from public.payment_allocations a
+  where a.payment_id=new.payment_id;
+
+  if v_refunds+new.amount_minor>v_payment_amount then
+    raise exception 'Refund rejected: refunds on this payment would total EGP %, more than the EGP % paid',
+      to_char((v_refunds+new.amount_minor)::numeric/100,'FM999999990D00'),
+      to_char(v_payment_amount::numeric/100,'FM999999990D00') using errcode='23514';
+  end if;
+
+  if v_refunds+new.amount_minor+v_allocations>v_payment_amount then
+    raise exception 'Refund rejected: refunds plus allocations on this payment would total EGP %, more than the EGP % paid',
+      to_char((v_refunds+new.amount_minor+v_allocations)::numeric/100,'FM999999990D00'),
+      to_char(v_payment_amount::numeric/100,'FM999999990D00') using errcode='23514';
+  end if;
+
+  return new;
+end
+$function$;
+
+drop trigger if exists payment_refunds_enforce_invariants on public.payment_refunds;
+create trigger payment_refunds_enforce_invariants
+  before insert or update on public.payment_refunds
+  for each row execute function public.enforce_refund_invariants();
+
+-- ---------------------------------------------------------------------------
+-- 4. Fail loudly if rows already in the database break a rule above
+-- ---------------------------------------------------------------------------
+do $check$
+declare
+  v_bad integer;
+begin
+  select count(*)::integer into v_bad from (
+    select a.obligation_id from public.payment_allocations a
+    group by a.obligation_id
+    having sum(a.amount_minor)>(select o.amount_minor from public.obligations o where o.id=a.obligation_id)
+  ) z;
+  if v_bad>0 then
+    raise exception 'Cannot add the allocation constraints: % obligation(s) already have more allocated than they ask for. Correct those rows first.',v_bad;
+  end if;
+
+  select count(*)::integer into v_bad from (
+    select a.payment_id from public.payment_allocations a
+    group by a.payment_id
+    having sum(a.amount_minor)+coalesce((select sum(r.amount_minor) from public.payment_refunds r where r.payment_id=a.payment_id),0)>(select p.amount_minor from public.payments p where p.id=a.payment_id)
+  ) z;
+  if v_bad>0 then
+    raise exception 'Cannot add the payment constraints: % payment(s) already have allocations plus refunds above the amount paid. Correct those rows first.',v_bad;
+  end if;
+
+  select count(*)::integer into v_bad
+  from public.payment_allocations a
+  join public.payments p on p.id=a.payment_id
+  join public.obligations o on o.id=a.obligation_id
+  where p.student_id<>o.student_id;
+  if v_bad>0 then
+    raise exception 'Cannot add the allocation constraints: % allocation(s) already cross students. Correct those rows first.',v_bad;
+  end if;
+
+  select count(*)::integer into v_bad
+  from public.payment_refunds r
+  join public.payments p on p.id=r.payment_id
+  where p.student_id<>r.student_id;
+  if v_bad>0 then
+    raise exception 'Cannot add the refund constraints: % refund(s) already cross students. Correct those rows first.',v_bad;
+  end if;
+end $check$;
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230152500_student_deletion_completes_the_login_and_can_resume.sql
+-- ---------------------------------------------------------------------------
+-- 20261230152500_student_deletion_completes_the_login_and_can_resume.sql
+--
+-- Defect: a student deletion that failed halfway left a working login behind
+-- with no way to finish it. admin_begin_student_deletion deleted every database
+-- row, then the admin-delete-student edge function removed the storage files and
+-- the Supabase Auth user. If that second step failed, the retry could not work:
+-- the portal sends only student_id + confirm_name, the edge function looks the
+-- student up first, and the row was already gone, so it answered
+-- "Student not found" and the Auth user kept a working login forever.
+--
+-- What this migration does:
+--   1. The login is deleted inside the same transaction as the rows, so the
+--      account can never be left half deleted with a working login. The edge
+--      function's own Auth deletion becomes a no-op (it already treats
+--      "user not found" as deleted), and only storage files can remain
+--      outstanding.
+--   2. The function is resumable: if the student row is already gone but a
+--      deletion job exists for that id, it returns the stored job (same
+--      audit_id, same remaining storage list, same auth id) instead of raising
+--      "Student not found", so a repeat of the same portal action finishes the
+--      cleanup. This also makes a double-submitted delete harmless.
+--   3. admin_get_student_deletion_job(student_id) reads the job for the portal,
+--      so outstanding storage cleanup can be found without the student row.
+--
+-- The money guard, the money snapshot, the advisory lock and the row deletion
+-- order from the earlier deletion migration are all kept; this migration carries
+-- them so it is correct whether or not that one has been applied.
+--
+-- Existing data: no row is rewritten. Deletions already recorded in the audit
+-- log are readable through the new function; nothing is re-run automatically.
+
+create or replace function public.admin_begin_student_deletion(p_student_id uuid)
+returns jsonb
+language plpgsql security definer set search_path=''
+as $function$
+declare
+  v_actor uuid:=public.require_permission('delete_students');
+  v_student public.students%rowtype;
+  v_profile public.profiles%rowtype;
+  v_proof_files jsonb;
+  v_audit_id bigint;
+  v_payment_ids uuid[];
+  v_obligation_ids uuid[];
+  v_paid_total bigint;
+  v_obligation_total bigint;
+  v_waiver_total bigint;
+  v_reinstatement_total bigint;
+  v_refund_total bigint;
+  v_balance bigint;
+  v_credit bigint;
+  v_money jsonb;
+  v_existing record;
+begin
+  -- Resumable: the student row is already gone, so a previous attempt deleted
+  -- the rows and stopped before the external cleanup. Hand back the stored job
+  -- so the same action can finish it.
+  if not exists(select 1 from public.students s where s.id=p_student_id) then
+    select a.id,a.before_data,a.metadata into v_existing
+    from public.audit_logs a
+    where a.action_key='student_permanently_deleted'
+      and a.entity_type='student'
+      and a.entity_id=p_student_id::text
+    order by a.id desc
+    limit 1;
+    if not found then
+      raise exception 'Student not found';
+    end if;
+    return jsonb_build_object(
+      'success',true,
+      'resumed',true,
+      'audit_id',v_existing.id,
+      'student_name',coalesce(v_existing.before_data->>'full_name','Deleted student'),
+      'storage_remaining',coalesce(v_existing.metadata->'external_cleanup'->'storage_remaining','[]'::jsonb),
+      'auth_user_id',v_existing.metadata->'external_cleanup'->>'auth_user_id',
+      'auth_pending',false,
+      'auth_deleted',true
+    );
+  end if;
+
+  -- Lock order: the per-student money advisory lock first, exactly as every
+  -- other money path does, then rows.
+  perform pg_advisory_xact_lock(hashtextextended(p_student_id::text,20261229));
+
+  select * into v_student from public.students where id=p_student_id for update;
+  if not found then raise exception 'Student not found'; end if;
+  select * into v_profile from public.profiles where id=v_student.profile_id for update;
+  if not found then raise exception 'Student profile not found'; end if;
+  if v_profile.id=v_actor then raise exception 'You cannot delete your own account'; end if;
+  if v_profile.role<>'student'::public.app_role then raise exception 'Target is not a student account'; end if;
+
+  select coalesce(sum(p.amount_minor),0)::bigint into v_paid_total
+  from public.payments p
+  where p.student_id=p_student_id and p.status::text in ('confirmed','reversal');
+
+  select coalesce(sum(o.amount_minor),0)::bigint into v_obligation_total
+  from public.obligations o
+  where o.student_id=p_student_id;
+
+  select coalesce(sum(w.amount_minor),0)::bigint into v_waiver_total
+  from public.obligation_waivers w
+  join public.obligations o on o.id=w.obligation_id
+  where o.student_id=p_student_id;
+
+  select coalesce(sum(r.amount_minor),0)::bigint into v_reinstatement_total
+  from public.obligation_waiver_reinstatements r
+  join public.obligation_waivers w on w.id=r.waiver_id
+  join public.obligations o on o.id=w.obligation_id
+  where o.student_id=p_student_id;
+
+  select coalesce(sum(r.amount_minor),0)::bigint into v_refund_total
+  from public.payment_refunds r
+  where r.student_id=p_student_id;
+
+  -- Money the portal still holds for this student: payments (net of reversals),
+  -- minus obligations, plus waivers, minus reinstatements, minus refunds paid
+  -- back out. get_student_money_ledger's running balance is the same sum without
+  -- the refund term, so a fully refunded student reads as a positive balance
+  -- there; the refund term is included here so a settled, refunded student can
+  -- still be deleted.
+  v_balance:=v_paid_total-v_obligation_total+v_waiver_total-v_reinstatement_total-v_refund_total;
+  v_credit:=public.student_credit_minor(p_student_id);
+
+  if v_balance<>0 or v_credit<>0 then
+    raise exception 'This student still holds money in the portal (ledger balance EGP %, available credit EGP %). Refund or settle both to zero before deleting the account. Nothing was deleted.',
+      to_char(v_balance::numeric/100,'FM999999990D00'),
+      to_char(v_credit::numeric/100,'FM999999990D00')
+      using errcode='23514';
+  end if;
+
+  select coalesce(array_agg(id),'{}'::uuid[]) into v_obligation_ids
+  from public.obligations where student_id=p_student_id;
+  select coalesce(array_agg(id),'{}'::uuid[]) into v_payment_ids
+  from public.payments where student_id=p_student_id;
+
+  select coalesce(jsonb_agg(jsonb_build_object('bucket',storage_bucket,'path',storage_path)),'[]'::jsonb)
+    into v_proof_files
+  from public.payment_proofs
+  where student_id=p_student_id and storage_bucket is not null and storage_path is not null;
+
+  -- Money snapshot: everything the deletion is about to erase, captured before
+  -- the rows go. before_data is never rewritten by the delete edge function, so
+  -- it survives as the recoverable record.
+  v_money:=jsonb_build_object(
+    'captured_at',now(),
+    'paid_total_minor',v_paid_total,
+    'obligation_total_minor',v_obligation_total,
+    'waiver_total_minor',v_waiver_total,
+    'waiver_reinstatement_total_minor',v_reinstatement_total,
+    'refund_total_minor',v_refund_total,
+    'ledger_balance_minor',v_balance,
+    'available_credit_minor',v_credit,
+    'payments',coalesce((
+      select jsonb_agg(to_jsonb(p) order by p.created_at,p.id)
+      from public.payments p where p.student_id=p_student_id
+    ),'[]'::jsonb),
+    'allocations',coalesce((
+      select jsonb_agg(to_jsonb(a) order by a.created_at,a.id)
+      from public.payment_allocations a
+      where a.payment_id=any(v_payment_ids) or a.obligation_id=any(v_obligation_ids)
+    ),'[]'::jsonb),
+    'refunds',coalesce((
+      select jsonb_agg(to_jsonb(r) order by r.created_at,r.id)
+      from public.payment_refunds r where r.student_id=p_student_id
+    ),'[]'::jsonb),
+    'obligations',coalesce((
+      select jsonb_agg(to_jsonb(o) order by o.created_at,o.id)
+      from public.obligations o where o.student_id=p_student_id
+    ),'[]'::jsonb),
+    'waivers',coalesce((
+      select jsonb_agg(to_jsonb(w) order by w.created_at,w.id)
+      from public.obligation_waivers w
+      where w.obligation_id=any(v_obligation_ids)
+    ),'[]'::jsonb),
+    'waiver_reinstatements',coalesce((
+      select jsonb_agg(to_jsonb(r) order by r.created_at,r.id)
+      from public.obligation_waiver_reinstatements r
+      where r.waiver_id in (select w.id from public.obligation_waivers w where w.obligation_id=any(v_obligation_ids))
+    ),'[]'::jsonb),
+    'payment_proofs',coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id',pr.id,'claimed_amount_minor',pr.claimed_amount_minor,
+        'approved_amount_minor',pr.approved_amount_minor,'status',pr.status,
+        'storage_bucket',pr.storage_bucket,'storage_path',pr.storage_path,
+        'submitted_at',pr.submitted_at,'reviewed_at',pr.reviewed_at
+      ) order by pr.submitted_at,pr.id)
+      from public.payment_proofs pr where pr.student_id=p_student_id
+    ),'[]'::jsonb)
+  );
+
+  v_audit_id:=public.write_audit(
+    'student_permanently_deleted','student',p_student_id::text,
+    'Permanent deletion requested by Super Admin',
+    jsonb_build_object(
+      'full_name',v_profile.full_name,'email',v_profile.email,
+      'student_number',v_student.student_number,'profile_id',v_profile.id,
+      'money',v_money
+    ),
+    jsonb_build_object('database_rows_deleted',true,'external_cleanup','pending'),
+    null,
+    jsonb_build_object('deletion_job',true,'money_snapshot_recorded',true,'external_cleanup',
+      jsonb_build_object('status','pending','storage_remaining',v_proof_files,
+        'auth_user_id',v_profile.id,'auth_pending',false,'auth_deleted',true,'last_error',null))
+  );
+
+  -- 1. Allocations.
+  delete from public.payment_allocations
+  where payment_id=any(v_payment_ids) or obligation_id=any(v_obligation_ids);
+
+  -- Proof rows go before the payments they point at (ON DELETE RESTRICT).
+  delete from public.payment_proofs where student_id=p_student_id;
+
+  -- 2. Payments and reversals.
+  delete from public.payments where student_id=p_student_id;
+
+  -- 3. Waiver reinstatements, then waivers.
+  delete from public.obligation_waiver_reinstatements
+  where waiver_id in (
+    select id from public.obligation_waivers where obligation_id=any(v_obligation_ids)
+  );
+  delete from public.obligation_waivers where obligation_id=any(v_obligation_ids);
+
+  delete from public.impersonation_sessions where student_id=p_student_id;
+
+  -- 4. Obligations.
+  delete from public.obligations where student_id=p_student_id;
+
+  -- Detach the student/profile FK, then delete profile and student.
+  update public.students set profile_id=null where id=p_student_id;
+  delete from public.profiles where id=v_profile.id;
+
+  -- The login goes in this same transaction: a deletion that stops before the
+  -- storage cleanup can never leave a working login behind.
+  delete from auth.users where id=v_profile.id;
+
+  delete from public.students where id=p_student_id;
+
+  return jsonb_build_object('success',true,'audit_id',v_audit_id,
+    'student_name',v_profile.full_name,'storage_remaining',v_proof_files,
+    'auth_user_id',v_profile.id,'auth_pending',true,
+    'money_snapshot_recorded',true,
+    'auth_deleted',true,
+    'ledger_balance_minor',v_balance,'available_credit_minor',v_credit);
+end $function$;
+
+revoke all on function public.admin_begin_student_deletion(uuid) from public, anon;
+grant execute on function public.admin_begin_student_deletion(uuid) to authenticated, service_role;
+
+create or replace function public.admin_get_student_deletion_job(p_student_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path=''
+as $function$
+declare
+  v_job record;
+begin
+  perform public.require_permission('delete_students');
+  select a.id,a.before_data,a.metadata into v_job
+  from public.audit_logs a
+  where a.action_key='student_permanently_deleted'
+    and a.entity_type='student'
+    and a.entity_id=p_student_id::text
+  order by a.id desc
+  limit 1;
+  if not found then
+    return null;
+  end if;
+  return jsonb_build_object(
+    'audit_id',v_job.id,
+    'student_id',p_student_id,
+    'student_name',v_job.before_data->>'full_name',
+    'status',coalesce(v_job.metadata->'external_cleanup'->>'status','pending'),
+    'storage_remaining',coalesce(v_job.metadata->'external_cleanup'->'storage_remaining','[]'::jsonb),
+    'auth_user_id',v_job.metadata->'external_cleanup'->>'auth_user_id',
+    'auth_deleted',coalesce((v_job.metadata->'external_cleanup'->>'auth_deleted')::boolean,false),
+    'last_error',v_job.metadata->'external_cleanup'->>'last_error'
+  );
+end
+$function$;
+
+revoke all on function public.admin_get_student_deletion_job(uuid) from public, anon;
+grant execute on function public.admin_get_student_deletion_job(uuid) to authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230153000_extra_charge_takes_the_money_lock_first.sql
+-- ---------------------------------------------------------------------------
+-- 20261230153000_extra_charge_takes_the_money_lock_first.sql
+--
+-- Defect: admin_add_student_extra_charge locked the student row with no advisory
+-- lock at all, then inserted an obligation, whose insert trigger allocates the
+-- student's credit and takes the per-student money advisory lock. That is the
+-- opposite order to every payment path (advisory lock, then rows), so an extra
+-- charge and a payment recorded at the same moment could deadlock.
+--
+-- This migration takes public.lock_student_money(p_student_id) before the
+-- student row lock, so the extra-charge path acquires the same two resources in
+-- the same order as everything else. Nothing else in the function changes.
+--
+-- Depends on public.lock_student_money from the lock-order migration
+-- (20261230151500); the guard below refuses to run without it rather than
+-- leaving a function that fails at call time.
+--
+-- Existing data: no row is rewritten and no result changes.
+
+do $guard$
+begin
+  if not exists(
+    select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public' and p.proname='lock_student_money'
+  ) then
+    raise exception 'public.lock_student_money is missing: apply 20261230151500_money_advisory_lock_before_row_locks.sql first';
+  end if;
+  if position('perform public.lock_student_money(p_student_id);' in pg_get_functiondef('public.admin_add_student_extra_charge(uuid,text,bigint,date,text)'::regprocedure))>0 then
+    raise exception 'admin_add_student_extra_charge already takes the money lock';
+  end if;
+end $guard$;
+
+create or replace function public.admin_add_student_extra_charge(p_student_id uuid, p_description text, p_amount_minor bigint, p_due_at date, p_reason text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_actor uuid := public.require_permission('record_payments');
+  v_obligation uuid;
+begin
+  if p_student_id is null
+     or p_description is null or length(trim(p_description))=0
+     or p_amount_minor is null or p_amount_minor<=0
+     or p_due_at is null
+     or p_reason is null or length(trim(p_reason))=0 then
+    raise exception 'Student, description, positive amount, due date and reason are required';
+  end if;
+
+  perform public.lock_student_money(p_student_id);
+  perform 1 from public.students where id=p_student_id and is_active for update;
+  if not found then raise exception 'Active student not found'; end if;
+
+  insert into public.obligations(
+    student_id,deposit_round_id,obligation_type,parent_obligation_id,
+    description,amount_minor,due_at,created_by
+  )
+  values(
+    p_student_id,null,'adjustment',null,trim(p_description),p_amount_minor,p_due_at,v_actor
+  )
+  returning id into v_obligation;
+
+  perform public.write_audit(
+    'student_extra_charge_created','obligation',v_obligation::text,
+    null,null,
+    jsonb_build_object(
+      'student_id',p_student_id,'description',trim(p_description),
+      'amount_minor',p_amount_minor,'due_at',p_due_at,'reason',trim(p_reason)
+    )
+  );
+
+  return v_obligation;
+end
+$function$;
+
+revoke all on function public.admin_add_student_extra_charge(uuid,text,bigint,date,text) from public, anon;
+grant execute on function public.admin_add_student_extra_charge(uuid,text,bigint,date,text) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230153500_revoke_anonymous_execute_and_tighten_search_path.sql
+-- ---------------------------------------------------------------------------
+-- 20261230153500_revoke_anonymous_execute_and_tighten_search_path.sql
+--
+-- Defect: five SECURITY DEFINER functions were executable by anyone, because
+-- they were created without a revoke and therefore carried the default EXECUTE
+-- to PUBLIC. Two of them are money and account functions:
+--   public.approve_payment_proof(uuid,payment_method,date,text,text,bigint)
+--   public.admin_set_committee_active(uuid,boolean,text)
+-- plus public.admin_student_directory(), public.student_directory_rows() and the
+-- trigger function private.remove_round_audience_member_on_obligation_delete().
+-- Each has its own permission check inside, so an anonymous caller got a
+-- refusal rather than data, but an anonymous caller should never reach a
+-- SECURITY DEFINER money function at all. student_directory_rows() also ran with
+-- search_path=public, so an unqualified name inside it would resolve through the
+-- caller's schema instead of being pinned.
+--
+-- This migration:
+--   1. revokes PUBLIC and anon EXECUTE from all five, granting authenticated
+--      only where a signed-in caller legitimately needs it;
+--   2. pins student_directory_rows() to search_path='' (its body is already
+--      fully schema-qualified);
+--   3. removes the leftover anon table privileges (TRUNCATE, REFERENCES,
+--      TRIGGER, MAINTAIN) that Supabase's default grants left on three tables.
+--      Row level security does not apply to TRUNCATE, so the grant was a real
+--      hole even though nothing legitimate used it.
+--
+-- Existing data: no row is rewritten. Signed-in committee and student callers
+-- keep exactly the access they had.
+
+revoke all on function public.approve_payment_proof(uuid,public.payment_method,date,text,text,bigint) from public, anon;
+grant execute on function public.approve_payment_proof(uuid,public.payment_method,date,text,text,bigint) to authenticated;
+
+revoke all on function public.admin_set_committee_active(uuid,boolean,text) from public, anon;
+grant execute on function public.admin_set_committee_active(uuid,boolean,text) to authenticated;
+
+revoke all on function public.admin_student_directory() from public, anon;
+grant execute on function public.admin_student_directory() to authenticated;
+
+revoke all on function public.student_directory_rows() from public, anon;
+grant execute on function public.student_directory_rows() to authenticated;
+
+revoke all on function private.remove_round_audience_member_on_obligation_delete() from public, anon, authenticated;
+
+alter function public.student_directory_rows() set search_path = '';
+
+revoke truncate, references, trigger on table
+  public.obligation_waiver_reinstatements,
+  public.deposit_round_audience_members,
+  public.student_financial_directory
+from anon;
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230154000_indexes_for_the_queries_that_scan.sql
+-- ---------------------------------------------------------------------------
+-- 20261230154000_indexes_for_the_queries_that_scan.sql
+--
+-- Three foreign keys have no supporting index, so the queries that filter on
+-- them read the whole table, and every delete of the referenced row has to scan
+-- the child table to enforce the constraint. Each index below names the queries
+-- it serves; they are the ones I found by reading every function body in the
+-- database and matching it against pg_index.
+--
+-- Existing data: no row is rewritten. The indexes are built on tables that hold
+-- a few hundred rows today.
+
+-- 1. obligations(deposit_round_id)
+--    admin_delete_deposit_round      where deposit_round_id = p_round_id
+--    admin_get_deposit_round_audience where deposit_round_id = p_round_id
+--    admin_update_deposit_round_audience where deposit_round_id = p_round_id
+--    and the ON DELETE RESTRICT check when a deposit round is removed.
+create index if not exists obligations_round_idx
+  on public.obligations (deposit_round_id);
+
+-- 2. impersonation_sessions(student_id)
+--    start_student_impersonation / end_student_impersonation and
+--    admin_get_impersonated_student_portal_data filter on student_id, and the
+--    ON DELETE RESTRICT check when a student row is deleted scans this table.
+create index if not exists impersonation_sessions_student_idx
+  on public.impersonation_sessions (student_id);
+
+-- 3. audit_logs(impersonated_student_id)
+--    audit_logs only grows, and deleting a student row makes Postgres scan all
+--    of it to apply ON DELETE SET NULL on this column. The dossier and the audit
+--    page also read impersonation history by student.
+create index if not exists audit_logs_impersonated_student_idx
+  on public.audit_logs (impersonated_student_id);
+
+-- Not added, with the reason: obligations(parent_obligation_id) is covered for
+-- the only rows that use it (late fees) by the partial unique index
+-- one_late_fee_per_parent, and obligations, impersonation_sessions and
+-- students are small enough today that a wider index set would cost more in
+-- write time than it saves in reads.
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230154500_revoke_sessions_for_committee_accounts.sql
+-- ---------------------------------------------------------------------------
+-- 20261230154500_revoke_sessions_for_committee_accounts.sql
+--
+-- Defect: session revoke only worked for students. admin_revoke_user_sessions
+-- required super admin and refused any target that was not a student, and
+-- admin_reset_committee_password set a new password but left every existing
+-- session of that committee account alive, so resetting a committee password
+-- did not end the sessions it was meant to end.
+--
+-- What this migration does:
+--   1. admin_revoke_user_sessions accepts a committee or super admin target when
+--      the caller holds manage_committee_accounts. Student targets keep the old
+--      rule exactly: super admin only. It also refuses a caller revoking their
+--      own sessions, and it keeps the existing audit action key for students
+--      while writing committee_sessions_revoked for the new case.
+--   2. admin_reset_committee_password revokes the target's sessions as part of
+--      the reset and records the reset in the audit log, which it did not do
+--      before. The password is still returned to the caller once, as now.
+--
+-- Existing data: no row is rewritten. Sessions already revoked stay revoked;
+-- nothing is re-run.
+
+do $guard$
+declare
+  v_checks text[][]:=array[
+    ['public.admin_revoke_user_sessions(uuid)','if not exists(select 1 from public.profiles where id=p_user_id and role=''student'') then raise exception ''Student account not found''; end if;'],
+    ['public.admin_reset_committee_password(uuid)','return jsonb_build_object(''success'',true,''email'',v_profile.email,''full_name'',v_profile.full_name,''password'',v_pw);']
+  ];
+  i integer;
+begin
+  for i in 1..array_length(v_checks,1) loop
+    if position(v_checks[i][2] in pg_get_functiondef(v_checks[i][1]::regprocedure))=0 then
+      raise exception 'Migration written against a live body that has changed since: %', v_checks[i][1];
+    end if;
+  end loop;
+end $guard$;
+
+create or replace function public.admin_revoke_user_sessions(p_user_id uuid)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_actor uuid:=(select auth.uid());
+  v_role public.app_role;
+  v_count integer;
+  v_action text;
+  v_reason text;
+begin
+  if v_actor is null then
+    raise exception 'Authentication required' using errcode='28000';
+  end if;
+  if v_actor=p_user_id then
+    raise exception 'You cannot revoke your own sessions';
+  end if;
+
+  select p.role into v_role from public.profiles p where p.id=p_user_id and p.is_active;
+  if v_role is null then
+    raise exception 'Account not found';
+  end if;
+
+  if v_role='student'::public.app_role then
+    -- Students: unchanged, super admin only.
+    perform public.require_super_admin();
+    v_action:='student_sessions_revoked';
+    v_reason:='Temporary password reset';
+  else
+    -- Committee and super admin accounts: whoever manages committee accounts.
+    perform public.require_permission('manage_committee_accounts');
+    v_action:='committee_sessions_revoked';
+    v_reason:='Committee session revoked';
+  end if;
+
+  delete from auth.sessions where user_id=p_user_id;
+  get diagnostics v_count=row_count;
+
+  perform public.write_audit(
+    v_action,'profile',p_user_id::text,v_reason,null,
+    jsonb_build_object('sessions_revoked',v_count,'target_role',v_role)
+  );
+  return v_count;
+end $function$;
+
+revoke all on function public.admin_revoke_user_sessions(uuid) from public, anon;
+grant execute on function public.admin_revoke_user_sessions(uuid) to authenticated;
+
+create or replace function public.admin_reset_committee_password(p_profile_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare v_actor uuid := public.require_permission('manage_committee_accounts'); v_profile public.profiles%rowtype; v_pw text; v_alpha text := 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%'; i int; v_revoked integer;
+begin
+ select * into v_profile from public.profiles where id = p_profile_id for update;
+ if not found then raise exception 'Account not found'; end if;
+ if v_profile.role = 'student'::public.app_role then raise exception 'Use the student reset flow for student accounts.'; end if;
+ v_pw := '';
+ for i in 1..24 loop
+  v_pw := v_pw || substr(v_alpha, 1 + (get_byte(extensions.gen_random_bytes(1),0) % length(v_alpha)), 1);
+ end loop;
+ update auth.users set encrypted_password = extensions.crypt(v_pw, extensions.gen_salt('bf')), updated_at = now() where id = p_profile_id;
+ if not found then raise exception 'This account has no sign-in record.'; end if;
+
+ -- A reset that leaves the old sessions alive has not locked anyone out.
+ delete from auth.sessions where user_id = p_profile_id;
+ get diagnostics v_revoked = row_count;
+
+ perform public.write_audit(
+   'committee_password_reset','profile',p_profile_id::text,'Password reset by committee manager',
+   null, jsonb_build_object('sessions_revoked',v_revoked,'target_role',v_profile.role)
+ );
+
+ return jsonb_build_object('success',true,'email',v_profile.email,'full_name',v_profile.full_name,'password',v_pw,'sessions_revoked',v_revoked);
+end $function$;
+
+revoke all on function public.admin_reset_committee_password(uuid) from public, anon;
+grant execute on function public.admin_reset_committee_password(uuid) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230155500_password_reset_cannot_be_self_approved_and_can_be_reissued.sql
+-- ---------------------------------------------------------------------------
+-- 20261230155500_password_reset_cannot_be_self_approved_and_can_be_reissued.sql
+--
+-- Defect, two halves:
+--   1. Takeover. review_student_password_reset_request only required
+--      view_students, which every committee member has by default. A member could
+--      submit a reset request for any student whose number or email they knew,
+--      approve it themselves, generate the recovery link and sign in as that
+--      student. Nothing recorded who submitted a request, so nothing could catch
+--      it.
+--   2. Lockout. The recovery link is generated once and only shown once. If it
+--      was lost before it was used, the request stayed approved with
+--      reset_link_generated_at set, the edge function refused to generate another
+--      ("shown only once"), and the student had no way back in.
+--
+-- What this migration does:
+--   a. Approving or rejecting a reset request now requires
+--      manage_password_reset_requests, which is off for committee members by
+--      default. A super admin still always can, and can grant it per member.
+--   b. Both submit RPCs record the signed-in submitter in a new submitted_by
+--      column when there is one, and the reviewer cannot approve a request they
+--      submitted.
+--   c. admin_reissue_student_password_reset_link(request_id) clears the
+--      generated-at marker on an approved request so the same request can
+--      produce a fresh recovery link, and records the reissue in the audit log.
+--
+-- The submit RPCs are re-stated with the rate limit from
+-- 20261230151000_scope_student_money_reads_and_throttle_password_resets.sql, so
+-- this migration is correct only once that one is applied; the guard below
+-- refuses to run otherwise.
+--
+-- Existing data: the new column is null on every existing row, which means "no
+-- signed-in submitter known" - exactly what is true of them. No row is rewritten
+-- and no existing request changes status.
+
+do $guard$
+begin
+  if not exists(
+    select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public' and p.proname='assert_password_reset_rate_limit'
+  ) then
+    raise exception 'public.assert_password_reset_rate_limit is missing: apply 20261230151000_scope_student_money_reads_and_throttle_password_resets.sql first';
+  end if;
+  if position('manage_password_reset_requests' in pg_get_functiondef('public.review_student_password_reset_request(uuid,text)'::regprocedure))>0 then
+    raise exception 'review_student_password_reset_request already requires manage_password_reset_requests';
+  end if;
+end $guard$;
+
+alter table public.student_password_reset_requests
+  add column if not exists submitted_by uuid references public.profiles(id) on delete set null;
+
+comment on column public.student_password_reset_requests.submitted_by is
+  'Profile of the signed-in account that submitted the request, when there was one. Null for an anonymous submission, which cannot be attributed.';
+
+create or replace function public.submit_student_password_reset_request(p_student_number text, p_typed_name text, p_pressed_at timestamp with time zone DEFAULT NULL::timestamp with time zone)
+returns jsonb
+language plpgsql
+security definer
+set search_path=''
+as $function$
+declare
+  v_request_id uuid;
+begin
+  if p_student_number is null
+     or length(btrim(p_student_number)) not between 1 and 64
+     or p_typed_name is null
+     or length(btrim(p_typed_name)) not between 1 and 160 then
+    raise exception 'Enter your student number and name';
+  end if;
+
+  perform public.assert_password_reset_rate_limit(lower(btrim(p_student_number)),'student_number');
+
+  insert into public.student_password_reset_requests(student_number,typed_name,requested_at,submitted_by)
+  values(p_student_number,p_typed_name,clock_timestamp(),(select auth.uid()))
+  on conflict (lower(btrim(student_number))) where status='pending'
+  do nothing
+  returning id into v_request_id;
+
+  if v_request_id is null then
+    return jsonb_build_object('success',true,'already_pending',true);
+  end if;
+
+  return jsonb_build_object(
+    'success',true,
+    'already_pending',false
+  );
+end
+$function$;
+
+create or replace function public.submit_student_password_reset_request_by_email(p_email text, p_typed_name text, p_pressed_at timestamp with time zone DEFAULT NULL::timestamp with time zone)
+returns jsonb
+language plpgsql
+security definer
+set search_path=''
+as $function$
+declare
+  v_request_id uuid;
+  v_email text := btrim(coalesce(p_email,''));
+begin
+  if length(v_email) not between 3 and 254
+     or position('@' in v_email) < 2
+     or position(' ' in v_email) > 0
+     or p_typed_name is null
+     or length(btrim(p_typed_name)) not between 1 and 160 then
+    raise exception 'Enter the email address on your account and your name';
+  end if;
+
+  perform public.assert_password_reset_rate_limit(lower(v_email),'email');
+
+  insert into public.student_password_reset_requests(typed_email,typed_name,requested_at,submitted_by)
+  values(v_email,p_typed_name,clock_timestamp(),(select auth.uid()))
+  on conflict (lower(btrim(typed_email))) where status='pending'
+  do nothing
+  returning id into v_request_id;
+
+  if v_request_id is null then
+    return jsonb_build_object('success',true,'already_pending',true);
+  end if;
+
+  return jsonb_build_object('success',true,'already_pending',false);
+end
+$function$;
+
+revoke all on function public.submit_student_password_reset_request(text,text,timestamp with time zone) from public;
+grant execute on function public.submit_student_password_reset_request(text,text,timestamp with time zone) to anon, authenticated;
+revoke all on function public.submit_student_password_reset_request_by_email(text,text,timestamp with time zone) from public;
+grant execute on function public.submit_student_password_reset_request_by_email(text,text,timestamp with time zone) to anon, authenticated;
+
+create or replace function public.review_student_password_reset_request(p_request_id uuid, p_decision text)
+returns jsonb
+language plpgsql
+security definer
+set search_path=''
+as $function$
+declare
+  v_actor uuid:=public.require_permission('manage_password_reset_requests');
+  v_request public.student_password_reset_requests%rowtype;
+  v_match_count integer;
+  v_student_id uuid;
+begin
+  if p_request_id is null or p_decision is null or p_decision not in ('approve','reject') then
+    raise exception 'A request and a valid decision are required';
+  end if;
+
+  select * into v_request
+  from public.student_password_reset_requests
+  where id=p_request_id
+  for update;
+
+  if not found or v_request.status<>'pending' then
+    raise exception 'This password reset request is no longer pending';
+  end if;
+
+  if v_request.submitted_by is not null and v_request.submitted_by=v_actor then
+    raise exception 'You cannot review a password reset request you submitted yourself.';
+  end if;
+
+  if p_decision='reject' then
+    perform public.write_audit(
+      'student_password_reset_request_rejected',
+      'student_password_reset_request',
+      v_request.id::text,
+      null,
+      jsonb_build_object(
+        'student_number',v_request.student_number,
+        'typed_email',v_request.typed_email,
+        'typed_name',v_request.typed_name,
+        'requested_at',v_request.requested_at,
+        'submitted_by',v_request.submitted_by
+      ),
+      jsonb_build_object('status','rejected'),
+      null,
+      jsonb_build_object('source','student_initiated_password_reset')
+    );
+
+    delete from public.student_password_reset_requests
+    where id=v_request.id;
+
+    return jsonb_build_object('success',true,'decision','reject');
+  end if;
+
+  -- The committee checks the typed name manually. This lookup only resolves
+  -- the entered identifier to an active student account after approval.
+  if v_request.typed_email is not null
+     and exists (
+       select 1 from public.profiles p
+       where lower(btrim(p.email))=lower(btrim(v_request.typed_email))
+         and p.is_active and p.role<>'student'::public.app_role
+     ) then
+    raise exception 'This is a committee account. A super admin must reset it from Account management.';
+  end if;
+
+  if v_request.typed_email is not null
+     and v_actor=(select p.id from public.profiles p where lower(btrim(p.email))=lower(btrim(v_request.typed_email))) then
+    raise exception 'You cannot approve your own password reset request.';
+  end if;
+
+  select count(*)::integer
+  into v_match_count
+  from public.students s
+  join public.profiles p on p.id=s.profile_id
+  where (case when v_request.typed_email is not null
+              then lower(btrim(p.email))=lower(btrim(v_request.typed_email))
+              else lower(btrim(s.student_number))=lower(btrim(v_request.student_number))
+         end)
+    and s.is_active
+    and p.role='student'::public.app_role
+    and p.is_active;
+
+  if v_match_count<>1 then
+    raise exception 'The % does not identify exactly one active student account', case when v_request.typed_email is not null then 'registered email' else 'student number' end;
+  end if;
+
+  select s.id into v_student_id
+  from public.students s
+  join public.profiles p on p.id=s.profile_id
+  where (case when v_request.typed_email is not null
+              then lower(btrim(p.email))=lower(btrim(v_request.typed_email))
+              else lower(btrim(s.student_number))=lower(btrim(v_request.student_number))
+         end)
+    and s.is_active
+    and p.role='student'::public.app_role
+    and p.is_active;
+
+  update public.student_password_reset_requests
+  set status='approved',
+      reviewed_by=v_actor,
+      reviewed_at=clock_timestamp(),
+      resolved_student_id=v_student_id
+  where id=v_request.id;
+
+  perform public.write_audit(
+    'student_password_reset_request_approved',
+    'student_password_reset_request',
+    v_request.id::text,
+    null,
+    jsonb_build_object(
+      'student_number',v_request.student_number,
+      'typed_email',v_request.typed_email,
+      'typed_name',v_request.typed_name,
+      'requested_at',v_request.requested_at,
+      'submitted_by',v_request.submitted_by
+    ),
+    jsonb_build_object(
+      'status','approved',
+      'resolved_student_id',v_student_id
+    ),
+    null,
+    jsonb_build_object('source','student_initiated_password_reset')
+  );
+
+  return jsonb_build_object(
+    'success',true,
+    'decision','approve',
+    'request_id',v_request.id
+  );
+end
+$function$;
+
+revoke all on function public.review_student_password_reset_request(uuid,text) from public, anon;
+grant execute on function public.review_student_password_reset_request(uuid,text) to authenticated;
+
+create or replace function public.admin_reissue_student_password_reset_link(p_request_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path=''
+as $function$
+declare
+  v_actor uuid:=public.require_permission('manage_password_reset_requests');
+  v_request public.student_password_reset_requests%rowtype;
+begin
+  if p_request_id is null then
+    raise exception 'A reset request is required';
+  end if;
+
+  select * into v_request
+  from public.student_password_reset_requests
+  where id=p_request_id
+  for update;
+
+  if not found then
+    raise exception 'Password reset request not found';
+  end if;
+  if v_request.status<>'approved' then
+    raise exception 'Only an approved request can issue a recovery link';
+  end if;
+
+  update public.student_password_reset_requests
+  set reset_link_generated_at=null
+  where id=p_request_id;
+
+  perform public.write_audit(
+    'student_password_reset_link_reissued','student_password_reset_request',p_request_id::text,
+    'A recovery link was re-issued because the earlier one was lost or never delivered',
+    jsonb_build_object('reset_link_generated_at',v_request.reset_link_generated_at),
+    jsonb_build_object('reset_link_generated_at',null,'resolved_student_id',v_request.resolved_student_id),
+    null,jsonb_build_object('source','admin_reissue_student_password_reset_link')
+  );
+
+  return jsonb_build_object(
+    'success',true,
+    'request_id',p_request_id,
+    'resolved_student_id',v_request.resolved_student_id,
+    'reset_link_generated_at',null
+  );
+end
+$function$;
+
+revoke all on function public.admin_reissue_student_password_reset_link(uuid) from public, anon;
+grant execute on function public.admin_reissue_student_password_reset_link(uuid) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230170000_late_fee_falls_due_the_day_after_its_deadline.sql
+-- ---------------------------------------------------------------------------
+-- 20261230170000_late_fee_falls_due_the_day_after_its_deadline.sql
+--
+-- Defect: a late fee's due date was copied from its parent obligation's due date
+-- at the moment the fee was created, and nothing moved it afterwards. When the
+-- parent's deadline later moved - a round edit, a global deadline extension, or a
+-- manual due-date change - the fee kept the date it was born with. The database
+-- today holds three fees all due 2026-10-01: one belongs to a deposit due
+-- 2026-12-29 and two to deposits due 2027-01-15.
+--
+-- This is not only a display problem. Payments and student credit are allocated
+-- oldest-first by due date (public.allocate_payment_oldest_first_internal and
+-- public.allocate_student_credit_oldest_first_internal), so a fee dated in the
+-- past takes a student's money ahead of the deposit the fee belongs to.
+--
+-- The rule: a late fee falls due the day after the deadline it relates to. That
+-- is a statement about the relationship, not about the moment of creation, so it
+-- holds on insert and on every later move of the parent's deadline, and it holds
+-- whether or not the fee already carries money. A fee dated to a deadline that no
+-- longer exists is wrong in both directions.
+--
+-- What this migration does:
+--   1. BEFORE INSERT on public.obligations: a late fee's due date is the parent's
+--      due date plus one day, from whatever path creates it. It lives in a
+--      trigger rather than inside the reconciliation function so a second
+--      creation path added later cannot quietly break the rule. It is named to
+--      fire before obligations_auto_allocate_student_credit, so credit allocation
+--      sees the corrected date on the same insert.
+--   2. AFTER UPDATE OF due_at on public.obligations: when a parent's deadline
+--      moves, its late-fee children move with it, to one day after. Again a
+--      trigger rather than patching each function that can move a date.
+--   3. A backfill of existing fee rows, but only where the parent still exists and
+--      the fee has no money allocated to it. A fee that already holds an
+--      allocation is left where it is: moving its date would move money, and that
+--      is a separate decision from repairing a stale date.
+--   4. Each change is written to the audit log with the old and new date.
+--
+-- Existing data: the backfill changes due_at only. No row is inserted or deleted,
+-- and no allocation is touched.
+--
+-- Live count at the time of writing: 3 late fees, 3 with a live parent, 0 with an
+-- allocation, 3 to correct, 0 already correct.
+
+do $guard$
+begin
+  if not exists(
+    select 1 from information_schema.columns
+    where table_schema='public' and table_name='obligations' and column_name='parent_obligation_id'
+  ) then
+    raise exception 'public.obligations.parent_obligation_id is missing: this migration is written for the current schema';
+  end if;
+  if exists(
+    select 1 from pg_trigger
+    where tgrelid='public.obligations'::regclass and tgname='obligations_before_late_fee_due_date'
+  ) then
+    raise exception 'obligations_before_late_fee_due_date already exists: this migration has been applied';
+  end if;
+end $guard$;
+
+create or replace function private.set_late_fee_due_date()
+ returns trigger
+ language plpgsql
+ security definer
+ set search_path TO ''
+as $function$
+declare
+  v_parent_due date;
+begin
+  if new.obligation_type='late_fee' and new.parent_obligation_id is not null then
+    select o.due_at into v_parent_due
+    from public.obligations o
+    where o.id=new.parent_obligation_id;
+
+    if v_parent_due is not null then
+      new.due_at := v_parent_due + 1;
+    end if;
+  end if;
+
+  return new;
+end
+$function$;
+
+create or replace function private.carry_late_fee_due_dates()
+ returns trigger
+ language plpgsql
+ security definer
+ set search_path TO ''
+as $function$
+declare
+  r record;
+begin
+  if new.due_at is distinct from old.due_at and new.due_at is not null and pg_trigger_depth() < 4 then
+    for r in
+      select c.id, c.due_at as old_due, new.due_at + 1 as new_due
+      from public.obligations c
+      where c.parent_obligation_id=new.id
+        and c.obligation_type='late_fee'
+        and c.due_at is distinct from new.due_at + 1
+      order by c.id
+    loop
+      update public.obligations set due_at=r.new_due where id=r.id;
+
+      perform public.write_audit(
+        'late_fee_due_date_followed_deadline','obligation',r.id::text,
+        'Parent deadline moved, so the late fee moved with it to the day after',
+        jsonb_build_object('due_at',r.old_due,'parent_due_at',old.due_at),
+        jsonb_build_object('due_at',r.new_due,'parent_due_at',new.due_at)
+      );
+    end loop;
+  end if;
+
+  return null;
+end
+$function$;
+
+revoke all on function private.set_late_fee_due_date() from public, anon, authenticated;
+revoke all on function private.carry_late_fee_due_dates() from public, anon, authenticated;
+
+drop trigger if exists obligations_before_late_fee_due_date on public.obligations;
+create trigger obligations_before_late_fee_due_date
+  before insert on public.obligations
+  for each row execute function private.set_late_fee_due_date();
+
+drop trigger if exists obligations_after_due_date_carries_late_fees on public.obligations;
+create trigger obligations_after_due_date_carries_late_fees
+  after update of due_at on public.obligations
+  for each row execute function private.carry_late_fee_due_dates();
+
+do $backfill$
+declare
+  r record;
+  v_fixed integer := 0;
+begin
+  for r in
+    select f.id, f.due_at as old_due, par.due_at + 1 as new_due
+    from public.obligations f
+    join public.obligations par on par.id=f.parent_obligation_id
+    where f.obligation_type='late_fee'
+      and par.due_at is not null
+      and f.due_at is distinct from par.due_at + 1
+      and not exists (
+        select 1 from public.payment_allocations a where a.obligation_id=f.id
+      )
+    order by f.created_at, f.id
+  loop
+    update public.obligations set due_at=r.new_due where id=r.id;
+
+    perform public.write_audit(
+      'late_fee_due_date_corrected','obligation',r.id::text,
+      'Late fee due date set to the day after the deadline it relates to',
+      jsonb_build_object('due_at',r.old_due),
+      jsonb_build_object('due_at',r.new_due)
+    );
+
+    v_fixed := v_fixed + 1;
+  end loop;
+
+  raise notice 'late fee due dates corrected: %', v_fixed;
+end $backfill$;
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230180000_committee_password_reset_requires_change.sql
+-- ---------------------------------------------------------------------------
+-- 20261230180000_committee_password_reset_requires_change.sql
+--
+-- Defect: public.admin_reset_committee_password issued a new temporary password
+-- and revoked the account's sessions, but never set profiles.must_change_password.
+-- Student creation and the student reset flow both set that flag, so a student
+-- with a temporary password is made to choose a new one at first sign-in. A
+-- committee member was not: the temporary password kept working indefinitely,
+-- which is the whole point of calling it temporary.
+--
+-- This restates the function with the flag set in the same transaction as the
+-- password change, records the flag in the audit row, and returns it so the
+-- account management screen can say so. Nothing else about the function changes:
+-- the same permission check, the same 24-character password from the same
+-- alphabet, the same session revoke, the same audit key, the same return fields
+-- plus one.
+--
+-- Existing data: no row is rewritten by this migration. Accounts reset before it
+-- keep whatever flag they had; the next reset sets it.
+
+do $guard$
+begin
+  if not exists(
+    select 1 from information_schema.columns
+    where table_schema='public' and table_name='profiles' and column_name='must_change_password'
+  ) then
+    raise exception 'public.profiles.must_change_password is missing: this migration is written for the current schema';
+  end if;
+  if position('must_change_password' in (
+    select p.prosrc from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public' and p.proname='admin_reset_committee_password'
+  ))>0 then
+    raise exception 'admin_reset_committee_password already sets must_change_password';
+  end if;
+end $guard$;
+
+create or replace function public.admin_reset_committee_password(p_profile_id uuid)
+ returns jsonb
+ language plpgsql
+ security definer
+ set search_path to ''
+as $function$
+declare v_actor uuid := public.require_permission('manage_committee_accounts'); v_profile public.profiles%rowtype; v_pw text; v_alpha text := 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%'; i int; v_revoked integer;
+begin
+ select * into v_profile from public.profiles where id = p_profile_id for update;
+ if not found then raise exception 'Account not found'; end if;
+ if v_profile.role = 'student'::public.app_role then raise exception 'Use the student reset flow for student accounts.'; end if;
+ v_pw := '';
+ for i in 1..24 loop
+  v_pw := v_pw || substr(v_alpha, 1 + (get_byte(extensions.gen_random_bytes(1),0) % length(v_alpha)), 1);
+ end loop;
+ update auth.users set encrypted_password = extensions.crypt(v_pw, extensions.gen_salt('bf')), updated_at = now() where id = p_profile_id;
+ if not found then raise exception 'This account has no sign-in record.'; end if;
+
+ -- A temporary password nobody is forced to change is not temporary.
+ update public.profiles set must_change_password = true, updated_at = now() where id = p_profile_id;
+
+ -- A reset that leaves the old sessions alive has not locked anyone out.
+ delete from auth.sessions where user_id = p_profile_id;
+ get diagnostics v_revoked = row_count;
+
+ perform public.write_audit(
+   'committee_password_reset','profile',p_profile_id::text,'Password reset by committee manager',
+   null, jsonb_build_object('sessions_revoked',v_revoked,'target_role',v_profile.role,'must_change_password',true)
+ );
+
+ return jsonb_build_object('success',true,'email',v_profile.email,'full_name',v_profile.full_name,'password',v_pw,'sessions_revoked',v_revoked,'must_change_password',true);
+end
+$function$;
+
+revoke all on function public.admin_reset_committee_password(uuid) from public, anon;
+grant execute on function public.admin_reset_committee_password(uuid) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230190000_waive_late_fee_skips_reversed_allocations.sql
+-- ---------------------------------------------------------------------------
+-- 20261230190000_waive_late_fee_skips_reversed_allocations.sql
+--
+-- Defect: waive_obligation_amount releases allocated money from a late fee by
+-- deleting or part-reducing allocation rows. It walks rows from confirmed
+-- payments, but a reversed payment leaves two rows on the obligation: the base
+-- allocation and its reversal child, which references the base row with
+-- ON DELETE RESTRICT (payment_allocations_reverses_allocation_id_fkey).
+-- When a waiver's release reaches a base row that has a reversal child, the
+-- delete aborts the whole waiver with a foreign-key error. When the take is
+-- partial, the base row is reduced while the reversal child keeps its old
+-- amount, so the pair no longer nets to zero and that student's wallet stops
+-- reconciling. The extra-charge edit then fails later with "The student wallet
+-- did not reconcile. No changes were saved."
+--
+-- The reversed pair already contributes zero to the obligation, so it is not
+-- money to release. This migration excludes base rows that have a reversal
+-- child from the release loop and changes nothing else: the outstanding
+-- amount, the allocation total, the waiver row and the credit reallocation are
+-- untouched.
+--
+-- Callers of waive_obligation_amount: the frontend only (RPC with obligation
+-- id, amount and reason). No database function calls it, and its signature and
+-- grants are unchanged, so the frontend call resolves exactly as before.
+--
+-- Existing data: nothing is rewritten. The only change is which allocation rows
+-- a future waiver may release.
+
+do $guard$
+declare
+  v_def text;
+  v_anchor constant text := '  where a.obligation_id=p_obligation_id and p.status=''confirmed''';
+begin
+  v_def := pg_get_functiondef('public.waive_obligation_amount(uuid,bigint,text)'::regprocedure);
+  if position('reverses_allocation_id=a.id' in v_def) > 0 then
+    raise exception 'waive_obligation_amount already skips reversed allocations: this migration has been applied';
+  end if;
+  if position(v_anchor in v_def) = 0 then
+    raise exception 'Anchor not found in the live waive_obligation_amount body: it changed since this migration was written, stopping';
+  end if;
+
+  v_def := replace(
+    v_def,
+    v_anchor,
+    v_anchor || E'\n    and not exists (select 1 from public.payment_allocations r where r.reverses_allocation_id=a.id)'
+  );
+
+  execute v_def;
+end $guard$;
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230190500_approval_above_claim_needs_a_reason.sql
+-- ---------------------------------------------------------------------------
+-- 20261230190500_approval_above_claim_needs_a_reason.sql
+--
+-- Defect: approve_payment_proof records a payment for whatever amount the
+-- reviewer approves. The only checks are that it is positive and that it is
+-- only set on approval. Nothing compares it with the amount the student
+-- claimed, so a mistyped approval (150000 for 1500) becomes a real payment a
+-- hundred times too large, shows as a large credit, and passes the wallet
+-- identity check, because that check compares allocations with payment totals,
+-- not with what was owed.
+--
+-- This migration refuses an approval above the claimed amount unless the
+-- reviewer writes a reason in the reviewer note, which the review dialog
+-- already collects (field #review-note, sent as p_reviewer_note) and which is
+-- already copied onto the payment's notes. No new argument, no signature
+-- change, no frontend change.
+--
+-- Callers of approve_payment_proof: the frontend only (RPC). No database
+-- function calls it. Signature, defaults and grants are unchanged.
+--
+-- Existing data: nothing is rewritten. Only a future approval is refused.
+
+do $guard$
+declare
+  v_def text;
+  v_anchor constant text := '  if v_amount is null or v_amount<=0 then raise exception ''Approved amount must be positive''; end if;';
+begin
+  v_def := pg_get_functiondef('public.approve_payment_proof(uuid,payment_method,date,text,text,bigint)'::regprocedure);
+  if position('is more than the' in v_def) > 0 then
+    raise exception 'approve_payment_proof already refuses an approval above the claim: this migration has been applied';
+  end if;
+  if position(v_anchor in v_def) = 0 then
+    raise exception 'Anchor not found in the live approve_payment_proof body: it changed since this migration was written, stopping';
+  end if;
+
+  v_def := replace(
+    v_def,
+    v_anchor,
+    v_anchor || E'\n' ||
+    '  if v_proof.claimed_amount_minor is not null' || E'\n' ||
+    '     and v_amount > v_proof.claimed_amount_minor' || E'\n' ||
+    '     and coalesce(btrim(p_reviewer_note),'''')='''' then' || E'\n' ||
+    '    raise exception ''Approved amount % is more than the % the student claimed. Write the reason in the reviewer note to approve it. No changes were saved.'', v_amount, v_proof.claimed_amount_minor;' || E'\n' ||
+    '  end if;'
+  );
+
+  execute v_def;
+end $guard$;
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230191000_payment_proof_must_exist_in_storage.sql
+-- ---------------------------------------------------------------------------
+-- 20261230191000_payment_proof_must_exist_in_storage.sql
+--
+-- Defect: submit_payment_proof and admin_submit_payment_proof check that the
+-- storage path sits in the student's own folder and nothing else. A proof row
+-- can therefore exist with no object behind it, and the committee can approve
+-- a payment whose evidence link leads nowhere.
+--
+-- This migration adds one helper that asks storage whether the object exists,
+-- and calls it from both submit paths before the proof row is written. The
+-- bucket is payment-proofs, which is where the student page uploads.
+--
+-- Callers: the frontend only, both RPCs. No database function calls either.
+-- Signatures and grants are unchanged.
+--
+-- Existing data: nothing is rewritten. A future submission with no uploaded
+-- file is refused with a message that says to upload first.
+
+create or replace function private.payment_proof_object_exists(p_path text)
+ returns boolean
+ language sql
+ stable
+ security definer
+ set search_path TO ''
+as $function$
+  select exists(
+    select 1 from storage.objects o
+    where o.bucket_id='payment-proofs' and o.name=p_path
+  );
+$function$;
+
+revoke all on function private.payment_proof_object_exists(text) from public, anon, authenticated;
+
+do $guard$
+declare
+  v_def text;
+  v_anchor_student constant text := ' if split_part(p_storage_path,''/'',1)<>v_student::text then raise exception ''Proof must be in student folder'' using errcode=''42501''; end if;';
+  v_anchor_admin constant text := '    raise exception ''Proof file must be stored in the impersonated student folder'';' || E'\n' || '  end if;';
+  v_check constant text := E'\n if not private.payment_proof_object_exists(trim(p_storage_path)) then raise exception ''The proof file is not in storage yet. Upload the file, then submit.''; end if;';
+  v_check_admin constant text := E'\n  if not private.payment_proof_object_exists(trim(p_storage_path)) then raise exception ''The proof file is not in storage yet. Upload the file, then submit.''; end if;';
+begin
+  v_def := pg_get_functiondef('public.submit_payment_proof(bigint,text,text)'::regprocedure);
+  if position('payment_proof_object_exists' in v_def) > 0 then
+    raise exception 'submit_payment_proof already checks storage: this migration has been applied';
+  end if;
+  if position(v_anchor_student in v_def) = 0 then
+    raise exception 'Anchor not found in the live submit_payment_proof body: it changed since this migration was written, stopping';
+  end if;
+  execute replace(v_def, v_anchor_student, v_anchor_student || v_check);
+
+  v_def := pg_get_functiondef('public.admin_submit_payment_proof(bigint,text,text)'::regprocedure);
+  if position(v_anchor_admin in v_def) = 0 then
+    raise exception 'Anchor not found in the live admin_submit_payment_proof body: it changed since this migration was written, stopping';
+  end if;
+  execute replace(v_def, v_anchor_admin, v_anchor_admin || v_check_admin);
+end $guard$;
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230191500_revoke_table_level_truncate_from_clients.sql
+-- ---------------------------------------------------------------------------
+-- 20261230191500_revoke_table_level_truncate_from_clients.sql
+--
+-- Defect: every table in public carries TRUNCATE, REFERENCES and TRIGGER for
+-- the anon and authenticated roles. PostgREST cannot issue any of those, so
+-- nothing is reachable through the API today, but a signed-in student holds
+-- TRUNCATE on payments, obligations, students and the rest. One invoker-rights
+-- function that ever runs attacker-supplied SQL turns that into an empty
+-- ledger.
+--
+-- This migration removes those three table-level privileges from anon,
+-- authenticated and PUBLIC on every table in public. SELECT, INSERT, UPDATE and
+-- DELETE grants are untouched, as are the owners' and service_role's.
+--
+-- Callers: none. No function or policy depends on these grants; RLS and the
+-- SECURITY DEFINER functions are unaffected.
+--
+-- Existing data: nothing is rewritten.
+
+do $do$
+declare
+  r record;
+begin
+  for r in
+    select c.relname
+    from pg_class c
+    join pg_namespace n on n.oid=c.relnamespace
+    where n.nspname='public' and c.relkind in ('r','p','v','m')
+    order by c.relname
+  loop
+    execute format('revoke truncate, references, trigger on public.%I from public, anon, authenticated', r.relname);
+  end loop;
+end $do$;
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230192000_drop_duplicate_late_fee_unique_index.sql
+-- ---------------------------------------------------------------------------
+-- 20261230192000_drop_duplicate_late_fee_unique_index.sql
+--
+-- Defect: two identical partial unique indexes exist on the same column with
+-- the same predicate: one_late_fee_per_parent and
+-- obligations_one_late_fee_per_parent, both on obligations(parent_obligation_id)
+-- where obligation_type='late_fee'. Every late fee insert pays for both, and
+-- 20261230154000 reasons about only the first, so dropping the wrong one later
+-- would silently remove the rule.
+--
+-- This migration drops obligations_one_late_fee_per_parent and keeps
+-- one_late_fee_per_parent, the one the rest of the schema's comments name.
+-- Neither is a constraint-backed index, so nothing depends on the name.
+--
+-- Callers: none. The surviving index enforces the same rule.
+--
+-- Existing data: nothing is rewritten. The duplicate is rebuilt from the
+-- surviving index.
+
+do $guard$
+begin
+  if not exists (select 1 from pg_indexes where schemaname='public' and indexname='one_late_fee_per_parent') then
+    raise exception 'one_late_fee_per_parent is missing: stopping rather than leaving no unique index on late fees';
+  end if;
+end $guard$;
+
+drop index if exists public.obligations_one_late_fee_per_parent;
+
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230192500_settings_readable_by_students_only_where_needed.sql
+-- ---------------------------------------------------------------------------
+-- 20261230192500_settings_readable_by_students_only_where_needed.sql
+--
+-- Defect: settings_read_authenticated lets every signed-in account read every
+-- row of public.settings: the grace date, the late-fee switch, the
+-- over-package-fee override, the maintenance flag and the reset cooldowns. A
+-- student can read when fees start and what the committee has configured.
+--
+-- This migration keeps committee and super admin access exactly as it is and
+-- narrows the student branch to the keys the student page actually reads:
+--   student_portal_maintenance    the maintenance banner and the portal gate
+--   global_deadline_extension_date the deadline shown on the student's page
+--   instapay_payment_url          the payment link
+--   instapay_qr_path              the QR image path
+--   currency                      amount labels
+--   package_fee_minor             the package total shown against the rounds
+-- Any other key returns no row to a student.
+--
+-- Callers: the frontend only. Every student-page settings read is one of those
+-- six keys; the admin settings page reads the table under a committee or super
+-- admin role, which is unchanged.
+--
+-- Existing data: nothing is rewritten.
+
+do $guard$
+begin
+  if exists (
+    select 1 from pg_policies
+    where schemaname='public' and tablename='settings'
+      and policyname='settings_read_authenticated'
+      and coalesce(qual,'') like '%instapay_payment_url%'
+  ) then
+    raise exception 'settings_read_authenticated is already narrowed: this migration has been applied';
+  end if;
+end $guard$;
+
+drop policy if exists settings_read_authenticated on public.settings;
+
+create policy settings_read_authenticated on public.settings
+  as permissive for select to authenticated
+  using (
+    current_app_role() in ('committee_member','super_admin')
+    or (
+      current_app_role()='student'
+      and setting_key in (
+        'student_portal_maintenance',
+        'global_deadline_extension_date',
+        'instapay_payment_url',
+        'instapay_qr_path',
+        'currency',
+        'package_fee_minor'
+      )
+    )
+  );
+-- ---------------------------------------------------------------------------
+-- from supabase/migrations/20261230193000_approval_refusal_in_egp.sql
+-- ---------------------------------------------------------------------------
+-- 20261230193000_approval_refusal_in_egp.sql
+--
+-- Defect: the refusal added by 20261230190500 prints raw minor units, so a
+-- committee member reads "120000 is more than the 100000". The portal shows
+-- money in EGP everywhere else, and the person reading this message is the one
+-- deciding whether the amount is right.
+--
+-- This migration changes the wording only: both amounts are formatted as EGP
+-- with two decimals and thousands separators, so the message reads
+-- "Approved amount EGP 1,200.00 is more than the EGP 1,000.00 the student
+-- claimed. Write the reason in the reviewer note to approve it. No changes
+-- were saved."
+--
+-- Callers of approve_payment_proof: the frontend only, no database caller.
+-- Signature, defaults and grants are unchanged.
+--
+-- Existing data: nothing is rewritten. Only the text of a refusal changes.
+
+do $guard$
+declare
+  v_def text;
+  v_old constant text := 'raise exception ''Approved amount % is more than the % the student claimed. Write the reason in the reviewer note to approve it. No changes were saved.'', v_amount, v_proof.claimed_amount_minor;';
+  v_new constant text := 'raise exception ''Approved amount EGP % is more than the EGP % the student claimed. Write the reason in the reviewer note to approve it. No changes were saved.'', to_char(v_amount/100.0,''FM999,999,990.00''), to_char(v_proof.claimed_amount_minor/100.0,''FM999,999,990.00'');';
+begin
+  v_def := pg_get_functiondef('public.approve_payment_proof(uuid,payment_method,date,text,text,bigint)'::regprocedure);
+  if position('Approved amount EGP %' in v_def) > 0 then
+    raise exception 'approve_payment_proof already refuses in EGP: this migration has been applied';
+  end if;
+  if position(v_old in v_def) = 0 then
+    raise exception 'Anchor not found in the live approve_payment_proof body: it changed since this migration was written, stopping';
+  end if;
+  execute replace(v_def, v_old, v_new);
+end $guard$;

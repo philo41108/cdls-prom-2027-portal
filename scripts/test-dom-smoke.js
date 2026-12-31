@@ -44,7 +44,7 @@ const waiverChecks = [
   ['shared late-fee waiver balance helper', source.includes('function waivableLateFeeAmount(')],
   ['profile waiver visibility uses waivable balance', source.includes('waivable>0?') && source.includes('data-waive-student')],
   ['finance waiver queue includes fully paid fees', source.includes('rows.filter(o=>o.waivable>0)')],
-  ['paid-fee dialog explains credit release', source.includes('This late fee is fully paid. Waiving it releases the allocated amount back to the student’s available credit.')],
+  ['paid-fee dialog explains credit release', source.includes('This late fee is already paid. Waiving it turns the money back into credit for the student.')],
   ['both waiver dialogs cap amount to remaining waivable fee', countText(source, 'max:(Number(b.dataset.waivable||0)/100).toFixed(2)') === 2],
   ['both waiver handlers validate amount', countText(source, 'amount>waivable') === 2],
   ['finance queue no longer filters by outstanding amount', !source.includes('rows.filter(o=>o.remaining>0)')]
@@ -60,8 +60,8 @@ const obligationRemovalChecks = [
   ['one generic removal RPC handles all obligation types', source.includes("admin_remove_student_obligation") && !source.includes("admin_remove_late_fee")],
   ['removal dialog requires an audit reason', source.includes("label:'Reason for removal',required:true")],
   ['dependent obligations are counted for the dialog', source.includes('dossierDescendantIds(obligations,o.id)')],
-  ['fully paid case preserves the confirmed payment', source.includes('the confirmed payment itself will remain untouched.')],
-  ['released credit is described as oldest-first reallocated', source.includes('reallocated oldest-first to other outstanding obligations')],
+  ['fully paid case preserves the confirmed payment', source.includes('This charge is already paid in full. Removing it does not touch what the student paid.')],
+  ['released credit is described as credit that pays other charges', source.includes('becomes credit and pays any charge they still owe')],
   ['database removal RPC is super-admin guarded', obligationRemovalMigration.includes('public.require_super_admin()')],
   ['allocation mappings are removed without deleting payments', obligationRemovalMigration.includes('delete from public.payment_allocations a') && !obligationRemovalMigration.includes('delete from public.payments')],
   ['released wallet credit is reallocated', obligationRemovalMigration.includes('public.allocate_student_credit_oldest_first_internal(v_student_id)')],
@@ -125,7 +125,7 @@ const routingChecks = [
   ['navigation writes browser history without a router dependency', source.includes('function navigateRoute(') && source.includes("window.location.hash=hash") && !source.includes('react-router')],
   ['shared links restore the requested tab after authentication', source.includes('await refreshPermissions();restoreRoute();shell(\'\');await loadTab();')],
   ['student directory search survives reload', source.includes("search.value=routeParams.get('search')||''") && source.includes("setRouteParam('search',e.target.value)")],
-  ['student profile selection is shareable and restored', source.includes("navigateRoute('students',{student:b.dataset.detail})") && source.includes("const selectedId=routeParams.get('student')") && source.includes('await studentDetail(selectedId,students)')],
+  ['student profile selection is shareable and restored', source.includes("setRouteParam('student',r.dataset.detail)") && source.includes("const selectedId=routeParams.get('student')") && source.includes('await openStudent(selectedId)') && source.includes("sheet.hidden=true")],
   ['Open-as-student binding is guarded when its button is absent', source.includes("const openAsStudent=$('#open-as-student'); if(openAsStudent) openAsStudent.onclick=()=>startImpersonation(id);")],
   ['closing a student profile clears its URL selection', source.includes("setRouteParam('student',null)")],
   ['proof status filter survives reload and participates in browser history', source.includes("routeParams.get('status')") && source.includes("setRouteParam('status',e.target.value==='all'?null:e.target.value,{replace:false})")],
@@ -197,10 +197,10 @@ const studentResetRequestChecks = [
   ['approval resolves an active student account only after committee action', resetRequestReview.includes("p_decision='reject'") && resetRequestReview.includes("p.role='student'::public.app_role")],
   ['approval and rejection both write distinct audit events', resetRequestReview.includes("'student_password_reset_request_approved'") && resetRequestReview.includes("'student_password_reset_request_rejected'")],
   ['rejection deletes the request after recording its audit event', resetRequestReview.includes("delete from public.student_password_reset_requests") && resetRequestReview.indexOf("'student_password_reset_request_rejected'") < resetRequestReview.indexOf('delete from public.student_password_reset_requests')],
-  ['student sign-in submits the request by registered email without supplying an authoritative timestamp', source.includes('open-password-reset-request') && source.includes('studentPasswordResetRequestScreen') && source.includes('submit_student_password_reset_request_by_email') && source.includes("p_typed_name:$('#reset-request-typed-name').value.trim()})") && !source.includes('p_pressed_at:new Date().toISOString()')],
-  ['committee page displays request number, typed name, time and approve/reject actions', source.includes('Password reset requests') && source.includes('data-approve-reset') && source.includes('data-reject-reset') && source.includes('Time pressed')],
+  ['student sign-in asks for a link by registered email only, and never sends its own timestamp', source.includes('open-password-reset-request') && source.includes('studentPasswordResetRequestScreen') && source.includes("functions.invoke('student-password-reset',{body:{email}})") && !source.includes('reset-request-typed-name') && !source.includes('p_pressed_at:new Date().toISOString()')],
+  ['committee page is a read-only history with no approve or reject actions', source.includes('Password resets') && !source.includes('data-approve-reset') && !source.includes('data-reject-reset') && source.includes('Password changed') && source.includes('What happened')],
   ['request link generation is available only after approval and requires committee permission', passwordResetFunction.includes('body.request_id') && passwordResetFunction.includes('has_permission') && passwordResetFunction.includes('resetRequest.status !== "approved"')],
-  ['approved requests can recover from a failed link-generation attempt', source.includes("eq('status','approved').is('reset_link_generated_at',null)") && source.includes('data-generate-reset')],
+  ['the history records what happened to each request, including when a link was sent and used', source.includes('sent_at,redeemed_at,resolved_student_id,source') && source.includes('mark_password_reset_redeemed') && source.includes("'Link used, password changed'")],
   ['student-initiated link generation never invokes an email-sending method', passwordResetFunction.includes('auth.admin.generateLink') && !passwordResetFunction.includes('sendEmail')]
 ];
 for (const [label, passed] of studentResetRequestChecks) {
