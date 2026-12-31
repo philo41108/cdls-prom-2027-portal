@@ -656,4 +656,8 @@ td,th,td b,td small,td div,td span,p,li,label{overflow-wrap:break-word;word-brea
 .modal-actions button{flex:0 1 auto;min-width:0;max-width:100%}
 @media(min-width:601px){.modal-actions button{width:auto}}
 
-
+/* The content column always fills the space beside the sidebar. Without this it is
+   sized by whatever it happens to contain, so a short page (or the loading frame)
+   collapses to a narrow strip in the middle of the screen. */
+.layout>.content{flex:1 1 auto;min-width:0;width:auto}
+.money-skeleton{width:100%}
