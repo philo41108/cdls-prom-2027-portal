@@ -84,10 +84,78 @@ function welcomeBody(name: string, email: string, link: string) {
   return { text, html };
 }
 
-// Every mail the portal sends carries a silent copy to the address the committee
-// actually reads. It is bcc only: it must never appear in To or CC, so the
-// person being written to never learns the address exists.
-const MAIL_BCC = (Deno.env.get("MAIL_BCC_ADDRESS") ?? "dlsbac2027@outlook.com").trim();
+// The committee reads the portal's mail on a second address. Every mail is sent
+// to that address again, in the clear, marked as the copy and naming the address
+// the original went to. A blind copy left no trace when one went missing, so the
+// copy is its own message whose delivery the mail server reports back.
+const MAIL_COPY_TO = (Deno.env.get("MAIL_COPY_TO") ?? "dlsbac2027@outlook.com").trim();
+
+type MailCopy = {
+  to: string;
+  ok: boolean;
+  accepted: string[];
+  rejected: string[];
+  server_response: string;
+  provider_message_id: string;
+  error?: string;
+};
+
+function copySubject(subject: string, originalTo: string) {
+  return `[Copy for ${originalTo}] ${subject}`;
+}
+
+function copyText(text: string, originalTo: string) {
+  return `Committee copy. The original of this mail went to ${originalTo}.\n\n${text}`;
+}
+
+function copyHtml(html: string, originalTo: string) {
+  const banner =
+    `<div style="background:#101827;color:#ffffff;padding:12px 16px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5">` +
+    `Committee copy &middot; the original of this mail went to ${originalTo}</div>`;
+  const at = html.indexOf("<body");
+  if (at < 0) return banner + html;
+  const close = html.indexOf(">", at);
+  if (close < 0) return banner + html;
+  return html.slice(0, close + 1) + banner + html.slice(close + 1);
+}
+
+// Sends the committee copy and returns what the mail server said about it: the
+// recipients it accepted, the ones it refused, its own queue response, and the
+// message id it minted. Nothing here is inferred from our own request.
+async function sendCommitteeCopy(
+  transport: any,
+  args: { from: string; replyTo?: string; subject: string; text: string; html: string; originalTo: string },
+): Promise<MailCopy | null> {
+  if (!MAIL_COPY_TO) return null;
+  try {
+    const info = await transport.sendMail({
+      from: args.from,
+      to: MAIL_COPY_TO,
+      replyTo: args.replyTo,
+      subject: copySubject(args.subject, args.originalTo),
+      text: copyText(args.text, args.originalTo),
+      html: copyHtml(args.html, args.originalTo),
+    });
+    return {
+      to: MAIL_COPY_TO,
+      ok: true,
+      accepted: (info?.accepted ?? []).map(String),
+      rejected: (info?.rejected ?? []).map(String),
+      server_response: String(info?.response ?? ""),
+      provider_message_id: String(info?.messageId ?? ""),
+    };
+  } catch (error) {
+    return {
+      to: MAIL_COPY_TO,
+      ok: false,
+      accepted: [],
+      rejected: [],
+      server_response: "",
+      provider_message_id: "",
+      error: String(error).slice(0, 300),
+    };
+  }
+}
 
 function smtpTransport() {
   const host = (Deno.env.get("RESET_SMTP_HOST") ?? "").trim();
@@ -199,20 +267,25 @@ Deno.serve(async (req) => {
   linkUrl.hash = "reset-password?" + new URLSearchParams({ token_hash: hashedToken }).toString();
   const { text, html } = welcomeBody(firstName(profile.full_name ?? ""), profile.email, linkUrl.toString());
   const subject = "Your CDLS Prom 2027 student account is ready";
+  let mailCopy: MailCopy | null = null;
 
   try {
-    const info = await transport.sendMail({
+    await transport.sendMail({
       from: `"${fromName}" <${fromAddress}>`,
       to: profile.email,
       replyTo: replyTo || undefined,
-      bcc: MAIL_BCC || undefined,
       subject,
       text,
       html,
     });
-    // The blind copy is part of the envelope, not the headers, so the accepted
-    // recipient list is the record that it went with the mail.
-    console.log("welcome email accepted", (info as any)?.accepted);
+    mailCopy = await sendCommitteeCopy(transport, {
+      from: `"${fromName}" <${fromAddress}>`,
+      replyTo: replyTo || undefined,
+      subject,
+      text,
+      html,
+      originalTo: profile.email,
+    });
   } catch (error) {
     console.error("welcome email failed", String(error).slice(0, 300));
     return json({ error: "The email did not send" }, 502);
@@ -227,7 +300,7 @@ Deno.serve(async (req) => {
     action_key: "student_welcome_email_sent",
     entity_type: "profile",
     entity_id: profile.id,
-    metadata: { source: "student-welcome-email", email: profile.email, subject },
+    metadata: { source: "student-welcome-email", email: profile.email, subject, copy: mailCopy },
   });
   if (auditError) console.error("welcome email audit insert failed", auditError.message);
 
@@ -237,5 +310,6 @@ Deno.serve(async (req) => {
     subject,
     body: text,
     link_expires: "single use, expires on its own",
+    copy: mailCopy,
   });
 });
