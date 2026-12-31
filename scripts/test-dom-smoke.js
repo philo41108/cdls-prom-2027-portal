@@ -176,7 +176,7 @@ const passwordResetChecks = [
   ['audit data never stores the bearer reset link', !auditInsert.includes('action_link') && !auditInsert.includes('hashed_token')],
   ['recovery link is returned only to the authenticated admin', passwordResetFunction.includes('reset_url: resetUrl.toString()') && passwordResetFunction.includes('SUPABASE_SERVICE_ROLE_KEY')],
   ['WhatsApp previews cannot redeem the token before student confirmation', passwordResetFunction.includes('properties?.hashed_token') && passwordResetFunction.includes('reset-password?') && source.includes("verifyOtp({token_hash:tokenHash,type:'recovery'})") && source.includes("if(recoveryToken){pendingRecoveryTokenHash=recoveryToken;recoveryLinkScreen();return;}")],
-  ['only super admins see the profile reset-link action', source.includes("profile?.role==='super_admin'?'<button class=\"small-button\" id=\"reset-student-password\">Generate reset link</button>':''")],
+  ['only super admins see the profile reset-link and welcome-email actions', source.includes("profile?.role==='super_admin'?'<button class=\"small-button\" id=\"send-welcome-email\">Send welcome email</button><button class=\"small-button\" id=\"reset-student-password\">Generate reset link</button>':''")],
   ['admin profile action copies the generated link rather than a password', resetUi.includes('copyText:data.reset_url') && resetUi.includes('Copy reset link') && !resetUi.includes('data.temporary_password')]
 ];
 for (const [label, passed] of passwordResetChecks) {

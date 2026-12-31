@@ -153,8 +153,27 @@ Deno.serve(async (req) => {
     .ilike("profiles.email", email)
     .maybeSingle();
 
-  const profile = (match as any)?.profiles ?? null;
-  const record = async (outcome: string, sent: boolean, studentId: string | null, tokenHash: string | null) => {
+  // A committee member or administrator forgets a password just as easily as a
+  // student, and they have no administrator to ask, so the same screen serves
+  // them. The lookup is separate only because committee accounts have no student
+  // record; the response and the mail are identical either way.
+  let staffProfile: any = null;
+  let staffError: { message?: string } | null = null;
+  if (!matchError && !match) {
+    const result = await admin
+      .from("profiles")
+      .select("id, full_name, email, role, is_active, must_change_password")
+      .in("role", ["committee_member", "super_admin"])
+      .eq("is_active", true)
+      .ilike("email", email)
+      .maybeSingle();
+    staffProfile = result.data ?? null;
+    staffError = result.error ?? null;
+  }
+
+  const profile: any = (match as any)?.profiles ?? staffProfile ?? null;
+  const studentRecordId: string | null = (match as any)?.id ?? null;
+  const record = async (outcome: string, sent: boolean, _studentId: string | null, tokenHash: string | null) => {
     await admin.rpc("finish_password_reset_attempt", {
       p_attempt_id: attemptId,
       p_sent: sent,
@@ -170,19 +189,19 @@ Deno.serve(async (req) => {
       source: "self_service",
       email_hash: emailHash,
       ip_hash: ipHash,
-      resolved_student_id: studentId,
+      resolved_student_id: studentRecordId,
       token_hash: tokenHash,
       sent_at: sent ? new Date().toISOString() : null,
       reset_link_generated_at: sent ? new Date().toISOString() : null,
     });
   };
 
-  if (matchError) {
-    console.error("password reset student lookup failed", matchError.message);
+  if (matchError || staffError) {
+    console.error("password reset account lookup failed", (matchError ?? staffError)?.message ?? "unknown");
     await record("failed", false, null, null);
     return answer();
   }
-  if (!match || !profile) {
+  if (!profile || !profile.email) {
     await record("no_match", false, null, null);
     return answer();
   }
