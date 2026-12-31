@@ -672,4 +672,10 @@ td,th,td b,td small,td div,td span,p,li,label{overflow-wrap:break-word;word-brea
  .section-grid{grid-template-columns:minmax(0,1fr)!important}
  .content .table-wrap{max-width:100%;overflow-x:auto}
  .content .panel,.content .metric{min-width:0}
+ /* Row actions stay a short row of buttons on a tablet instead of a tall column. */
+ .row-actions{flex-direction:row!important;flex-wrap:wrap!important;gap:6px!important;align-items:center}
+ .row-actions .small-button,.row-actions .danger-button{width:auto!important;min-width:0;flex:0 1 auto;white-space:nowrap;text-align:center}
+ .subnav{flex-wrap:wrap!important;overflow:visible!important;max-width:100%!important}
+ .subnav-item{flex:0 1 auto;min-width:0}
+ .topbar{flex-wrap:wrap;gap:10px}
 }
