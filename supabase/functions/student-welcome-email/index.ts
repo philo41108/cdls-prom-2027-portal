@@ -209,6 +209,19 @@ Deno.serve(async (req) => {
     return json({ error: "The email did not send" }, 502);
   }
 
+  // The Mail page reads this row to show who has been invited and when, so every
+  // send (including a resend) is recorded. A failed audit write must not hide a
+  // mail that already went out, so it is logged rather than thrown.
+  const { error: auditError } = await admin.from("audit_logs").insert({
+    actor_type: "user",
+    actor_user_id: actor.id,
+    action_key: "student_welcome_email_sent",
+    entity_type: "profile",
+    entity_id: profile.id,
+    metadata: { source: "student-welcome-email", email: profile.email, subject },
+  });
+  if (auditError) console.error("welcome email audit insert failed", auditError.message);
+
   return json({
     ok: true,
     sent_to: profile.email,
