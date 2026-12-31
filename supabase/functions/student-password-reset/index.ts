@@ -52,78 +52,10 @@ function looksLikeEmail(value: string): boolean {
   return value.length >= 3 && value.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value);
 }
 
-// The committee reads the portal's mail on a second address. Every mail is sent
-// to that address again, in the clear, marked as the copy and naming the address
-// the original went to. A blind copy left no trace when one went missing, so the
-// copy is its own message whose delivery the mail server reports back.
-const MAIL_COPY_TO = (Deno.env.get("MAIL_COPY_TO") ?? "dlsbac2027@outlook.com").trim();
-
-type MailCopy = {
-  to: string;
-  ok: boolean;
-  accepted: string[];
-  rejected: string[];
-  server_response: string;
-  provider_message_id: string;
-  error?: string;
-};
-
-function copySubject(subject: string, originalTo: string) {
-  return `[Copy for ${originalTo}] ${subject}`;
-}
-
-function copyText(text: string, originalTo: string) {
-  return `Committee copy. The original of this mail went to ${originalTo}.\n\n${text}`;
-}
-
-function copyHtml(html: string, originalTo: string) {
-  const banner =
-    `<div style="background:#101827;color:#ffffff;padding:12px 16px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5">` +
-    `Committee copy &middot; the original of this mail went to ${originalTo}</div>`;
-  const at = html.indexOf("<body");
-  if (at < 0) return banner + html;
-  const close = html.indexOf(">", at);
-  if (close < 0) return banner + html;
-  return html.slice(0, close + 1) + banner + html.slice(close + 1);
-}
-
-// Sends the committee copy and returns what the mail server said about it: the
-// recipients it accepted, the ones it refused, its own queue response, and the
-// message id it minted. Nothing here is inferred from our own request.
-async function sendCommitteeCopy(
-  transport: any,
-  args: { from: string; replyTo?: string; subject: string; text: string; html: string; originalTo: string },
-): Promise<MailCopy | null> {
-  if (!MAIL_COPY_TO) return null;
-  try {
-    const info = await transport.sendMail({
-      from: args.from,
-      to: MAIL_COPY_TO,
-      replyTo: args.replyTo,
-      subject: copySubject(args.subject, args.originalTo),
-      text: copyText(args.text, args.originalTo),
-      html: copyHtml(args.html, args.originalTo),
-    });
-    return {
-      to: MAIL_COPY_TO,
-      ok: true,
-      accepted: (info?.accepted ?? []).map(String),
-      rejected: (info?.rejected ?? []).map(String),
-      server_response: String(info?.response ?? ""),
-      provider_message_id: String(info?.messageId ?? ""),
-    };
-  } catch (error) {
-    return {
-      to: MAIL_COPY_TO,
-      ok: false,
-      accepted: [],
-      rejected: [],
-      server_response: "",
-      provider_message_id: "",
-      error: String(error).slice(0, 300),
-    };
-  }
-}
+// Every mail the portal sends carries a silent copy to the address the committee
+// actually reads. It is bcc only: it must never appear in To or CC, so the
+// person being written to never learns the address exists.
+const MAIL_BCC = (Deno.env.get("MAIL_BCC_ADDRESS") ?? "dlsbac2027@outlook.com").trim();
 
 function smtpTransport() {
   const host = (Deno.env.get("RESET_SMTP_HOST") ?? "").trim();
@@ -315,25 +247,18 @@ Deno.serve(async (req) => {
   const resetUrl = new URL(PORTAL_ORIGIN);
   resetUrl.hash = "reset-password?" + new URLSearchParams({ token_hash: hashedToken }).toString();
   const { text, html } = emailBody(profile.full_name ?? "", resetUrl.toString());
-  let mailCopy: MailCopy | null = null;
 
   try {
-    await transport.sendMail({
+    const info = await transport.sendMail({
       from: `"${fromName}" <${fromAddress}>`,
       to: profile.email,
       replyTo: replyTo || undefined,
+      bcc: MAIL_BCC || undefined,
       subject: "Reset your CDLS Prom 2027 password",
       text,
       html,
     });
-    mailCopy = await sendCommitteeCopy(transport, {
-      from: `"${fromName}" <${fromAddress}>`,
-      replyTo: replyTo || undefined,
-      subject: "Reset your CDLS Prom 2027 password",
-      text,
-      html,
-      originalTo: profile.email,
-    });
+    console.log("password reset email accepted", (info as any)?.accepted);
   } catch (error) {
     console.error("password reset email failed", String(error).slice(0, 300));
     await record("failed", false, profile.id, hashedToken);
@@ -346,7 +271,7 @@ Deno.serve(async (req) => {
     action_key: "password_reset_email_sent",
     entity_type: "profile",
     entity_id: profile.id,
-    metadata: { source: "password-reset", email: profile.email, copy: mailCopy },
+    metadata: { source: "password-reset", email: profile.email },
   });
   if (auditError) console.error("password reset audit insert failed", auditError.message);
 

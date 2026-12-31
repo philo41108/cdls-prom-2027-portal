@@ -96,78 +96,10 @@ function committeeBody(name: string, email: string, link: string, kind: "setup" 
   return { text, html };
 }
 
-// The committee reads the portal's mail on a second address. Every mail is sent
-// to that address again, in the clear, marked as the copy and naming the address
-// the original went to. A blind copy left no trace when one went missing, so the
-// copy is its own message whose delivery the mail server reports back.
-const MAIL_COPY_TO = (Deno.env.get("MAIL_COPY_TO") ?? "dlsbac2027@outlook.com").trim();
-
-type MailCopy = {
-  to: string;
-  ok: boolean;
-  accepted: string[];
-  rejected: string[];
-  server_response: string;
-  provider_message_id: string;
-  error?: string;
-};
-
-function copySubject(subject: string, originalTo: string) {
-  return `[Copy for ${originalTo}] ${subject}`;
-}
-
-function copyText(text: string, originalTo: string) {
-  return `Committee copy. The original of this mail went to ${originalTo}.\n\n${text}`;
-}
-
-function copyHtml(html: string, originalTo: string) {
-  const banner =
-    `<div style="background:#101827;color:#ffffff;padding:12px 16px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5">` +
-    `Committee copy &middot; the original of this mail went to ${originalTo}</div>`;
-  const at = html.indexOf("<body");
-  if (at < 0) return banner + html;
-  const close = html.indexOf(">", at);
-  if (close < 0) return banner + html;
-  return html.slice(0, close + 1) + banner + html.slice(close + 1);
-}
-
-// Sends the committee copy and returns what the mail server said about it: the
-// recipients it accepted, the ones it refused, its own queue response, and the
-// message id it minted. Nothing here is inferred from our own request.
-async function sendCommitteeCopy(
-  transport: any,
-  args: { from: string; replyTo?: string; subject: string; text: string; html: string; originalTo: string },
-): Promise<MailCopy | null> {
-  if (!MAIL_COPY_TO) return null;
-  try {
-    const info = await transport.sendMail({
-      from: args.from,
-      to: MAIL_COPY_TO,
-      replyTo: args.replyTo,
-      subject: copySubject(args.subject, args.originalTo),
-      text: copyText(args.text, args.originalTo),
-      html: copyHtml(args.html, args.originalTo),
-    });
-    return {
-      to: MAIL_COPY_TO,
-      ok: true,
-      accepted: (info?.accepted ?? []).map(String),
-      rejected: (info?.rejected ?? []).map(String),
-      server_response: String(info?.response ?? ""),
-      provider_message_id: String(info?.messageId ?? ""),
-    };
-  } catch (error) {
-    return {
-      to: MAIL_COPY_TO,
-      ok: false,
-      accepted: [],
-      rejected: [],
-      server_response: "",
-      provider_message_id: "",
-      error: String(error).slice(0, 300),
-    };
-  }
-}
+// Every mail the portal sends carries a silent copy to the address the committee
+// actually reads. It is bcc only: it must never appear in To or CC, so the
+// person being written to never learns the address exists.
+const MAIL_BCC = (Deno.env.get("MAIL_BCC_ADDRESS") ?? "dlsbac2027@outlook.com").trim();
 
 function smtpTransport() {
   const host = (Deno.env.get("RESET_SMTP_HOST") ?? "").trim();
@@ -270,7 +202,6 @@ Deno.serve(async (req) => {
 
   let emailed = false;
   let emailError: string | null = null;
-  let mailCopy: MailCopy | null = null;
   if (shouldSend) {
     const transport = smtpTransport();
     const fromAddress = (Deno.env.get("RESET_FROM_ADDRESS") ?? "").trim();
@@ -286,24 +217,17 @@ Deno.serve(async (req) => {
     } else {
       const { text, html } = committeeBody(firstName(target.full_name ?? ""), target.email, resetUrl, isReset ? "reset" : "setup");
       try {
-        const subject = isReset ? "Reset your CDLS Prom 2027 password" : "Your CDLS Prom 2027 committee account is ready";
-        await transport.sendMail({
+        const info = await transport.sendMail({
           from: `"${fromName}" <${fromAddress}>`,
           to: target.email,
           replyTo: replyTo || undefined,
-          subject,
+          bcc: MAIL_BCC || undefined,
+          subject: isReset ? "Reset your CDLS Prom 2027 password" : "Your CDLS Prom 2027 committee account is ready",
           text,
           html,
         });
+        console.log("committee setup email accepted", (info as any)?.accepted);
         emailed = true;
-        mailCopy = await sendCommitteeCopy(transport, {
-          from: `"${fromName}" <${fromAddress}>`,
-          replyTo: replyTo || undefined,
-          subject,
-          text,
-          html,
-          originalTo: target.email,
-        });
       } catch (error) {
         emailError = String(error).slice(0, 300);
         console.error("committee setup email failed", emailError);
@@ -321,7 +245,7 @@ Deno.serve(async (req) => {
     entity_id: target.id,
     before_data: { must_change_password: target.must_change_password },
     after_data: { must_change_password: true, link_generated: true, emailed },
-    metadata: { source: "admin-account-link", role: target.role, email: target.email, kind: isReset ? "reset" : "setup", copy: mailCopy },
+    metadata: { source: "admin-account-link", role: target.role, email: target.email, kind: isReset ? "reset" : "setup" },
   });
   if (auditError) {
     console.error("account link audit insert failed", auditError.message);
@@ -329,8 +253,8 @@ Deno.serve(async (req) => {
   }
 
   if (shouldSend && !emailed) {
-    return json({ ok: false, reset_url: resetUrl, emailed: false, error: emailError ?? "The email was not sent", copy: mailCopy }, 502);
+    return json({ ok: false, reset_url: resetUrl, emailed: false, error: emailError ?? "The email was not sent" }, 502);
   }
 
-  return json({ ok: true, user_id: target.id, email: target.email, role: target.role, reset_url: resetUrl, emailed, copy: mailCopy });
+  return json({ ok: true, user_id: target.id, email: target.email, role: target.role, reset_url: resetUrl, emailed });
 });
