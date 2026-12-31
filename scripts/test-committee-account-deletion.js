@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
-const migration=await readFile("supabase/migrations/20261229180000_committee_account_deletion.sql","utf8");
+const migration=await readFile("supabase/migrations/20261229145018_committee_account_deletion.sql","utf8");
 const edge=await readFile("supabase/functions/admin-delete-committee-account/index.ts","utf8");
 const app=await readFile("src/app.js","utf8");
 const workflow=await readFile("supabase/functions/_shared/committee-deletion-workflow.js","utf8");
@@ -23,7 +23,7 @@ assert.match(app,/Type the full name exactly/,"UI must require full-name confirm
 assert.match(app,/Reason for deleting this account/,"UI must require reason");
 assert.match(app,/u\.id===session\.user\.id\?'<span class="tag muted">Current account/,"UI must hide self-delete control");
 assert.match(app,/data-role=/,"UI must preview account type");
-assert.match(app,/The profile record is removed as well/,"UI must disclose profile removal");
+assert.match(app,/removes their account record/,"UI must disclose profile removal");
 assert.match(app,/actor_name\|\|'Former account \/ system'/,"audit must display stored actor name");
 assert.match(app,/x\.entity_type==='committee_account'.*before_data\?\.full_name/s,"audit must display deleted target name");
 console.log("Committee account deletion static guardrail checks passed.");
