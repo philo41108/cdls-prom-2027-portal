@@ -1664,7 +1664,7 @@ function statementCashDelta(entry){
  return 0;
 }
 async function statementPage(){
- moneyLoadingState('Statement','Money received and money sent back, in date order.');
+ moneyLoadingState('Statement','Money received and money sent back, newest first.');
  if(!(profile.role==='super_admin'||permissionCache.view_financial_records===true)){
   throw new Error('You do not have permission to view the committee Statement.');
  }
@@ -1699,14 +1699,14 @@ async function statementPage(){
   balance+=delta;
   return {...entry,statement_balance_minor:balance};
  });
- $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">COMMITTEE FINANCIAL RECORD</span><h2>Statement</h2><p>Money received and money sent back, in date order.</p></div><span class="student-tag">${rows.length} entries</span></div>
+ $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">COMMITTEE FINANCIAL RECORD</span><h2>Statement</h2><p>Money received and money sent back, newest first.</p></div><span class="student-tag">${rows.length} entries</span></div>
  <div class="metrics-grid statement-metrics">
   ${metric('Money in',money(moneyIn),'Student payments','green')}
   ${metric('Money out',money(moneyOut),'Reversals and refunds','')}
   ${metric('Balance of student money held by the committee',money(balance),'Money held for students, not the prom’s own balance.','blue')}
  </div>
- <div class="panel"><div class="panel-head"><div><h3>Money movement</h3><p>Payments received and refunds sent out. Every row here changes the balance; charges and waivers are on each student's profile instead.</p></div></div>
-  ${rows.length?`<div class="table-wrap"><table class="statement-table"><thead><tr><th>Date</th><th>Student</th><th>Type</th><th>What happened</th><th>Amount</th><th>Balance</th></tr></thead><tbody>${rows.map(entry=>`<tr><td class="statement-date">${statementDate(entry.date)}</td><td>${esc(entry.student_name)}</td><td>${esc(statementTypeLabel(entry.type))}</td><td class="statement-description">${esc(statementEntryLabel(entry))}</td><td class="statement-money">${money(entry.amount_minor)}</td><td class="statement-money">${money(entry.statement_balance_minor)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">Nothing recorded yet.</div>'}
+ <div class="panel"><div class="panel-head"><div><h3>Money movement</h3><p>Payments received and refunds sent out, newest first. Every row here changes the balance; charges and waivers are on each student's profile instead.</p></div></div>
+  ${rows.length?`<div class="table-wrap"><table class="statement-table"><thead><tr><th>Date</th><th>Student</th><th>Type</th><th>What happened</th><th>Amount</th><th>Balance</th></tr></thead><tbody>${[...rows].reverse().map(entry=>`<tr><td class="statement-date">${statementDate(entry.date)}</td><td>${esc(entry.student_name)}</td><td>${esc(statementTypeLabel(entry.type))}</td><td class="statement-description">${esc(statementEntryLabel(entry))}</td><td class="statement-money">${money(entry.amount_minor)}</td><td class="statement-money">${money(entry.statement_balance_minor)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">Nothing recorded yet.</div>'}
  </div>`;
 }
 
