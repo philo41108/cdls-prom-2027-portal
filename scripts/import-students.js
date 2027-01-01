@@ -18,8 +18,13 @@
 // Usage:
 //   SUPABASE_URL=https://<project>.supabase.co \
 //   SUPABASE_ANON_KEY=<publishable key> \
-//   ADMIN_ACCESS_TOKEN=<super admin access token> \
+//   ADMIN_EMAIL=<super admin email> \
+//   ADMIN_PASSWORD_FILE=<file holding the super admin password> \
 //   node scripts/import-students.js students.csv out-credentials.csv
+//
+// The script signs in to Supabase auth itself and uses the token it gets, so no
+// token has to be copied out of a browser. ADMIN_ACCESS_TOKEN still works if you
+// already hold a valid one.
 //
 // CSV in  (header required): full_name,email,student_number,package_fee_egp
 // CSV out: full_name,email,student_number,temporary_password,one_time_link,status
@@ -30,6 +35,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { resolveAdminToken } from "./lib/admin-session.js";
 
 const args = process.argv.slice(2);
 const flags = new Set(args.filter((a) => a.startsWith("--")));
@@ -38,7 +44,6 @@ const [inPath, outPath] = positional;
 
 const SUPABASE_URL = (process.env.SUPABASE_URL || "").replace(/\/+$/, "");
 const ANON_KEY = process.env.SUPABASE_ANON_KEY || "";
-const TOKEN = process.env.ADMIN_ACCESS_TOKEN || "";
 
 function die(message) {
   console.error("import-students: " + message);
@@ -49,7 +54,6 @@ if (!inPath) die("give the input CSV: node scripts/import-students.js students.c
 if (!flags.has("--dry-run")) {
   if (!SUPABASE_URL) die("SUPABASE_URL is not set");
   if (!ANON_KEY) die("SUPABASE_ANON_KEY is not set");
-  if (!TOKEN) die("ADMIN_ACCESS_TOKEN is not set");
 }
 
 // A small, strict CSV reader: quoted fields, doubled quotes, commas and newlines
@@ -144,6 +148,10 @@ if (flags.has("--dry-run")) {
   console.log("Dry run: no request was made, nothing was created, no file was written.");
   process.exit(0);
 }
+
+const session = await resolveAdminToken({ url: SUPABASE_URL, anonKey: ANON_KEY, die });
+const TOKEN = session.token;
+console.log("Signed in as " + session.email + " (" + session.profile.role + ", " + session.source + ").");
 
 async function callFunction(name, body) {
   const response = await fetch(SUPABASE_URL + "/functions/v1/" + name, {
