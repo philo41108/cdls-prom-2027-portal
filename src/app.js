@@ -49,7 +49,7 @@ const DESTINATION_LABELS={today:'Overview',students:'Students',money:'Money',acc
 const FINANCE_PERMISSIONS=['record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','view_financial_records'];
 function canAccessSubview(tab,view){
  if(tab==='today')return view==='queue'||(!impersonation&&(profile.role==='super_admin'||permissionCache.view_proofs===true));
- if(tab==='money')return view==='statement'?(profile.role==='super_admin'||permissionCache.view_financial_records===true):(profile.role==='super_admin'||FINANCE_PERMISSIONS.some(k=>permissionCache[k]));
+ if(tab==='money')return view==='statement'?(profile.role==='super_admin'||permissionCache.view_statement===true):(profile.role==='super_admin'||FINANCE_PERMISSIONS.some(k=>permissionCache[k]));
  if(tab==='access'){
   if(view==='accounts')return profile.role==='super_admin'||permissionCache.delete_committee_accounts===true||permissionCache.manage_committee_accounts===true;
   if(view==='permissions')return profile.role==='super_admin';
@@ -291,8 +291,8 @@ function passwordChangeScreen(message='',mode=''){
 }
 
 async function refreshPermissions(){
- permissionCache={};if(!profile)return;if(profile.role==='super_admin'){['view_students','view_proofs','view_financial_records','record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','approve_proofs','reject_proofs','view_reports','edit_payment_schedule','delete_deposit_rounds','refund_student_credit','edit_extra_charge_amount','remove_student_obligations','delete_students','delete_committee_accounts','export_financial_data'].forEach(k=>permissionCache[k]=true);return;}
- const keys=['view_students','view_proofs','view_financial_records','record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','approve_proofs','reject_proofs','view_reports','edit_payment_schedule','delete_deposit_rounds','refund_student_credit','edit_extra_charge_amount','remove_student_obligations','delete_students','delete_committee_accounts','export_financial_data'];
+ permissionCache={};if(!profile)return;if(profile.role==='super_admin'){['view_students','view_proofs','view_financial_records','view_statement','record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','approve_proofs','reject_proofs','view_reports','edit_payment_schedule','delete_deposit_rounds','refund_student_credit','edit_extra_charge_amount','remove_student_obligations','delete_students','delete_committee_accounts','export_financial_data'].forEach(k=>permissionCache[k]=true);return;}
+ const keys=['view_students','view_proofs','view_financial_records','view_statement','record_payments','create_deposit_rounds','waive_late_fees','reverse_payments','approve_proofs','reject_proofs','view_reports','edit_payment_schedule','delete_deposit_rounds','refund_student_credit','edit_extra_charge_amount','remove_student_obligations','delete_students','delete_committee_accounts','export_financial_data'];
  const values=await Promise.all(keys.map(async k=>{const {data}=await supabase.rpc('has_permission',{required_permission:k});return [k,data===true];}));permissionCache=Object.fromEntries(values);
 }
 async function loadUser(){
@@ -1665,19 +1665,14 @@ function statementCashDelta(entry){
 }
 async function statementPage(){
  moneyLoadingState('Statement','Money received and money sent back, newest first.');
- if(!(profile.role==='super_admin'||permissionCache.view_financial_records===true)){
+ if(!(profile.role==='super_admin'||permissionCache.view_statement===true)){
   throw new Error('You do not have permission to view the committee Statement.');
  }
- const {data:directory,error:directoryError}=await supabase.rpc('admin_student_directory');
- if(directoryError)throw directoryError;
- const students=directory||[];
- const nameById=new Map(students.map(s=>[s.student_id,s.full_name||s.student_number||'Student']));
- const ledgerResults=await Promise.all(students.map(async s=>{
-  const {data,error}=await supabase.rpc('get_student_money_ledger',{p_student_id:s.student_id});
-  if(error)throw error;
-  const result=Array.isArray(data)?data[0]:data;
-  return (result?.ledger||[]).map(entry=>({...entry,student_id:s.student_id,student_name:nameById.get(s.student_id)||'Student'}));
- }));
+ // One call the server can refuse on its own: it checks the statement
+ // permission itself, so hiding the link is not what keeps this page shut.
+ const {data:statementData,error:statementError}=await supabase.rpc('admin_committee_statement');
+ if(statementError)throw statementError;
+ const ledgerResults=[(statementData?.entries||[]).map(entry=>({...entry,student_name:entry.student_name||entry.student_number||'Student'}))];
  const typeOrder={payment:0,payment_reversal:1,payment_refund:2,refund:2,obligation:3,waiver:4,waiver_reinstatement:5};
  // This page is the record of money the portal actually holds: cash in from
  // students, cash back out. Charges, waivers and reinstatements move no money,
