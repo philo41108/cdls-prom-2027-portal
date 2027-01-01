@@ -93,9 +93,35 @@ for (const handler of ['individual-payment-form', 'extra-charge-form']) {
   check(source.includes(handler), `students list: ${handler} handler is missing`);
 }
 
+// ------------------------------------ Committee permission changes ask nothing
+check(
+  !/id="override-reason"/.test(source),
+  'permissions: the override form still has a reason field'
+);
+check(
+  !/Reason for this change/.test(source),
+  'permissions: the role toggle still asks for a reason'
+);
+check(
+  !/Reason for clearing this override/.test(source),
+  'permissions: clearing an override still asks for a reason'
+);
+check(
+  /set_committee_role_permission'\,\{p_permission_key:input\.dataset\.perm,p_enabled:next,p_reason:'Changed from the committee permissions panel'\}/.test(source),
+  'permissions: the role toggle no longer sends a fixed logged reason'
+);
+check(
+  /p_reason:'Individual override set from the committee permissions panel'/.test(source),
+  'permissions: the override form no longer sends a fixed logged reason'
+);
+check(
+  /p_reason:'Individual override cleared from the committee permissions panel'/.test(source),
+  'permissions: clearing an override no longer sends a fixed logged reason'
+);
+
 if (failures.length) {
   console.error('FAIL');
   for (const f of failures) console.error('  ' + f);
   process.exit(1);
 }
-console.log('PASS: statement shows money movement only and reconciles to cash; students list refreshes after a profile closes or acts.');
+console.log('PASS: statement shows money movement only and reconciles to cash; students list refreshes after a profile closes or acts; permission changes apply without a reason prompt and are still logged.');
