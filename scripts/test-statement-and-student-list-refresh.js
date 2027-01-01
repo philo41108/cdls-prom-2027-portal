@@ -24,8 +24,12 @@ check(
   'statement: the old "charges and waivers shown for context" copy is still there'
 );
 check(
-  /Money received and money sent back, in date order\./.test(source),
-  'statement: the subtitle was not updated'
+  /Money received and money sent back, newest first\./.test(source),
+  'statement: the subtitle should say the rows are newest first'
+);
+check(
+  /<tbody>\$\{\[\.\.\.rows\]\.reverse\(\)\.map\(entry=>/.test(source),
+  'statement: the money movement rows are not rendered newest first'
 );
 check(
   /<h3>Money movement<\/h3>/.test(source),
