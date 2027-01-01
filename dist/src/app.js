@@ -867,10 +867,17 @@ async function createStudentLoginDialog(refresh){
  await refresh();
 }
 
+// Re-reads the students list figures without reloading the page. The list is a
+// snapshot taken when the page opens, so anything that changes money (a round
+// created elsewhere, a payment recorded in a profile) leaves the row, the
+// Settled/Owing chip and the profile disagreeing until the page is reloaded.
+// This is what the profile sheet calls when it closes and after each action.
+let refreshStudentList=null;
+
 async function studentsPage(){
  const {data:directory,error}=await supabase.from('student_financial_directory').select('student_id,full_name,email,student_number,package_fee_minor,is_active,profile_active,net_paid_minor,outstanding_minor,has_obligations').order('student_number');
  if(error)throw error;
- const students=directory||[];
+ let students=directory||[];
  const standing=s=>!s.has_obligations?'No obligations':Number(s.outstanding_minor)===0?'Settled':'Owing';
  const canCreate=profile.role==='super_admin'||permissionCache.manage_student_accounts===true;
  const rowHtml=s=>{const st=standing(s);const tagClass=st==='Settled'?'success':st==='Owing'?'warning':'muted';const inactive=!(s.is_active&&s.profile_active);
@@ -894,12 +901,20 @@ async function studentsPage(){
  $('#create-student-login')?.addEventListener('click',()=>createStudentLoginDialog(()=>studentsPage()));
  const sheet=$('#student-sheet'),scroller=document.querySelector('.main');
  let restoreScroll=0;
- const closeSheet=()=>{sheet.hidden=true;if(scroller)scroller.style.overflow='';$('#student-detail').innerHTML='';setRouteParam('student',null);if(scroller)scroller.scrollTop=restoreScroll;};
+ const closeSheet=()=>{sheet.hidden=true;if(scroller)scroller.style.overflow='';$('#student-detail').innerHTML='';setRouteParam('student',null);if(scroller)scroller.scrollTop=restoreScroll;refreshStudentList?.();};
  const openStudent=async id=>{restoreScroll=scroller?scroller.scrollTop:0;sheet.hidden=false;if(scroller)scroller.style.overflow='hidden';$('#student-detail').innerHTML='<div class="loading-line">Loading complete student profile…</div>';await studentDetail(id,students);};
  sheet.querySelectorAll('[data-close-sheet]').forEach(b=>b.onclick=closeSheet);
  const escSheet=ev=>{if(ev.key!=='Escape'||sheet.hidden)return;if($('#portal-dialog-root')?.innerHTML)return;closeSheet();document.removeEventListener('keydown',escSheet);};
  document.addEventListener('keydown',escSheet);
- rows().forEach(r=>r.onclick=()=>{setRouteParam('student',r.dataset.detail);openStudent(r.dataset.detail);});
+ const bindRowClicks=()=>{rows().forEach(r=>r.onclick=()=>{setRouteParam('student',r.dataset.detail);openStudent(r.dataset.detail);});};
+ bindRowClicks();
+ const renderList=()=>{$('#student-list').innerHTML=students.map(rowHtml).join('');bindRowClicks();applyFilters();};
+ refreshStudentList=async()=>{
+  const {data}=await supabase.from('student_financial_directory').select('student_id,full_name,email,student_number,package_fee_minor,is_active,profile_active,net_paid_minor,outstanding_minor,has_obligations').order('student_number');
+  if(!data)return;
+  students=data;
+  renderList();
+ };
  const selectedId=routeParams.get('student');
  if(selectedId&&students.some(r=>r.student_id===selectedId))await openStudent(selectedId);
 }
@@ -911,6 +926,8 @@ async function studentDetail(id,rows){
   supabase.rpc('admin_student_refunds',{p_student_id:id})
  ]);
  if(error||refundError){detail.innerHTML=`<div class="empty-state">${esc(error?.message||refundError?.message)}</div>`;return;}
+ // Keep the row behind the profile in step with what the profile just showed.
+ refreshStudentList?.();
  await loadReviewerNames((data.proofs||[]).map(x=>x.reviewed_by));
  const st=data.student, payments=data.payments||[], obligations=data.obligations||[], proofs=data.proofs||[], refunds=refundRows||[];
  const paid=payments.filter(p=>p.status==='confirmed'||p.status==='reversal').reduce((a,p)=>a+Number(p.amount_minor),0);
@@ -1647,7 +1664,7 @@ function statementCashDelta(entry){
  return 0;
 }
 async function statementPage(){
- moneyLoadingState('Statement','Every entry for every student, in date order.');
+ moneyLoadingState('Statement','Money received and money sent back, in date order.');
  if(!(profile.role==='super_admin'||permissionCache.view_financial_records===true)){
   throw new Error('You do not have permission to view the committee Statement.');
  }
@@ -1662,7 +1679,12 @@ async function statementPage(){
   return (result?.ledger||[]).map(entry=>({...entry,student_id:s.student_id,student_name:nameById.get(s.student_id)||'Student'}));
  }));
  const typeOrder={payment:0,payment_reversal:1,payment_refund:2,refund:2,obligation:3,waiver:4,waiver_reinstatement:5};
- const entries=ledgerResults.flat().sort((a,b)=>{
+ // This page is the record of money the portal actually holds: cash in from
+ // students, cash back out. Charges, waivers and reinstatements move no money,
+ // so they are not statement lines here; they stay visible on the student
+ // profile and on the money page. Every row below therefore changes the balance.
+ const MOVEMENT_TYPES=new Set(['payment','payment_reversal','payment_refund','refund']);
+ const entries=ledgerResults.flat().filter(entry=>MOVEMENT_TYPES.has(String(entry.type||''))).sort((a,b)=>{
   const byDate=new Date(a.date||0).getTime()-new Date(b.date||0).getTime();
   if(byDate)return byDate;
   const byType=(typeOrder[a.type]??99)-(typeOrder[b.type]??99);
@@ -1677,13 +1699,13 @@ async function statementPage(){
   balance+=delta;
   return {...entry,statement_balance_minor:balance};
  });
- $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">COMMITTEE FINANCIAL RECORD</span><h2>Statement</h2><p>Every entry for every student, in date order.</p></div><span class="student-tag">${rows.length} entries</span></div>
+ $('.content').innerHTML=`<div class="welcome-row"><div><span class="eyebrow">COMMITTEE FINANCIAL RECORD</span><h2>Statement</h2><p>Money received and money sent back, in date order.</p></div><span class="student-tag">${rows.length} entries</span></div>
  <div class="metrics-grid statement-metrics">
   ${metric('Money in',money(moneyIn),'Student payments','green')}
   ${metric('Money out',money(moneyOut),'Reversals and refunds','')}
   ${metric('Balance of student money held by the committee',money(balance),'Money held for students, not the prom’s own balance.','blue')}
  </div>
- <div class="panel"><div class="panel-head"><div><h3>All student transactions</h3><p>Charges and waivers are shown for context and do not change the cash balance.</p></div></div>
+ <div class="panel"><div class="panel-head"><div><h3>Money movement</h3><p>Payments received and refunds sent out. Every row here changes the balance; charges and waivers are on each student's profile instead.</p></div></div>
   ${rows.length?`<div class="table-wrap"><table class="statement-table"><thead><tr><th>Date</th><th>Student</th><th>Type</th><th>What happened</th><th>Amount</th><th>Balance</th></tr></thead><tbody>${rows.map(entry=>`<tr><td class="statement-date">${statementDate(entry.date)}</td><td>${esc(entry.student_name)}</td><td>${esc(statementTypeLabel(entry.type))}</td><td class="statement-description">${esc(statementEntryLabel(entry))}</td><td class="statement-money">${money(entry.amount_minor)}</td><td class="statement-money">${money(entry.statement_balance_minor)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty-inline">Nothing recorded yet.</div>'}
  </div>`;
 }
